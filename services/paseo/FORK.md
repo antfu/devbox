@@ -557,6 +557,33 @@ patches refer to them in their `Fork-Change` trailer.
   `project-url-detect.test.tsx` and `forge-auto-attach.test.tsx`); not checked in a browser yet.
 - Drop when: upstream auto-selects the matching project from pasted forge URLs in New workspace.
 
+### F-24: List fx skills as slash commands in Paseo
+
+- Status: active, ours only
+- Requested: 2026-12-02, "fx integration can not list command in Paseo, fix it"
+- Why: `fx acp` (0.0.18) sends `available_commands_update` with `availableCommands: []` on `session/new` and
+  omits it on `session/load`, so Paseo's `/` command menu shows no commands for `fx` agents (live or draft),
+  even though `fx acp` loads skills invoked with a leading `/skill-name`. Provider command reporting is owned
+  by the built-in `fx-provider` plugin; an external plugin cannot register a second `fx` provider or hook its
+  `session.commands` events.
+- Patches: `fix(fx-provider): list fx skills as slash commands`
+- Touches: builtin plugin `plugins/fx-provider`: new `server/commands.ts` and `server/commands.test.ts`; a
+  small `connect` wrapper in `server/provider.ts`.
+- Compatibility: daemon-only; no wire or client change. Emits standard `session.commands` entries with
+  `kind: "skill"` before `session.ready` (covering live, resumed, and draft command listing), so every client
+  (upstream apps and CLI included) sees fx's skills in the `/` menu. Scans fx's workspace roots upward
+  stopping before `HOME`, the managed `~/.fx/skills` root (`FX_HOME` respected; symlinks rejected), and home
+  compatibility roots (`.config/opencode/skills`, `.codex/skills`, `.claude/skills`, `.agents/skills`,
+  `.claw/skills`, respecting in-boundary symlinks and `skill_symlink_authorities` /
+  `FX_SKILL_SYMLINK_AUTHORITIES`). Merges with any commands a future `fx` release advertises over ACP without
+  letting an empty `available_commands_update` clear discovered skills, and refreshes after each turn.
+  Checked: upstream format, lint, typecheck (`@getpaseo/builtin-plugins`), unit/ACP tests (16 tests across
+  `commands.test.ts` and `file-tools.test.ts`), and a live smoke test against the installed `fx` 0.0.18 binary
+  (81 skills emitted before `session.ready`); not checked with `pnpm build` or an upstream client, since this
+  session has no Docker.
+- Drop when: `fx acp` advertises its skills in `available_commands_update` on both `session/new` and
+  `session/load` (or upstream Paseo's `fx-provider` ships equivalent discovery).
+
 ## Sync log
 
 One line per rebase onto a new upstream base, newest first.

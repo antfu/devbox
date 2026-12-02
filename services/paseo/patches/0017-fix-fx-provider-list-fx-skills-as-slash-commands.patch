@@ -1,0 +1,1233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Anthony Fu (via agent)" <reg-github-bot@antfu.me>
+Date: Wed, 2 Dec 2026 08:30:06 +0000
+Subject: [PATCH] fix(fx-provider): list fx skills as slash commands
+
+fx acp (0.0.18) sends an empty available_commands_update on session/new and omits it on session/load, so Paseo's / command menu shows no commands for fx agents even though fx acp loads skills invoked with a leading /skill-name.
+
+Discover fx's visible skills from its workspace, managed (~/.fx/skills), and home compatibility roots, emit them via session.commands before session.ready so both live and draft sessions list them without racing, merge with any commands a future fx release advertises over ACP, and refresh after each turn.
+
+Fork-Change: F-24
+---
+ plugins/fx-provider/server/commands.test.ts | 532 ++++++++++++++++
+ plugins/fx-provider/server/commands.ts      | 635 ++++++++++++++++++++
+ plugins/fx-provider/server/provider.ts      |  21 +-
+ 3 files changed, 1180 insertions(+), 8 deletions(-)
+ create mode 100644 plugins/fx-provider/server/commands.test.ts
+ create mode 100644 plugins/fx-provider/server/commands.ts
+
+diff --git a/plugins/fx-provider/server/commands.test.ts b/plugins/fx-provider/server/commands.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..06bab9198205fa909939c2099ac463e134da79b0
+--- /dev/null
++++ b/plugins/fx-provider/server/commands.test.ts
+@@ -0,0 +1,532 @@
++import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
++import { tmpdir } from "node:os";
++import path from "node:path";
++import {
++  PROVIDER_CAPABILITIES,
++  PROVIDER_PROTOCOL_VERSION,
++  type ProviderConnection,
++  type ProviderEvent,
++  type ProviderInput,
++} from "@getpaseo/plugin/server/provider";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++  discoverFxSkills,
++  mergeFxCommands,
++  parseSkillMetadata,
++  wrapFxCommandsConnection,
++} from "./commands.js";
++import { createFxProvider } from "./provider.js";
++
++const tempDirs: string[] = [];
++
++afterEach(async () => {
++  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
++});
++
++async function makeTempDir(prefix = "paseo-fx-commands-"): Promise<string> {
++  const dir = await mkdtemp(path.join(tmpdir(), prefix));
++  tempDirs.push(dir);
++  return dir;
++}
++
++async function writeSkill(root: string, folder: string, content: string): Promise<string> {
++  const skillDir = path.join(root, folder);
++  await mkdir(skillDir, { recursive: true });
++  await writeFile(path.join(skillDir, "SKILL.md"), content);
++  return skillDir;
++}
++
++function hasEventType(events: readonly ProviderEvent[], type: ProviderEvent["type"]): boolean {
++  return events.some((event) => event.type === type);
++}
++
++function lastCommandsEvent(
++  events: readonly ProviderEvent[],
++): Extract<ProviderEvent, { type: "session.commands" }> | undefined {
++  for (let index = events.length - 1; index >= 0; index -= 1) {
++    const event = events[index];
++    if (event?.type === "session.commands") return event;
++  }
++  return undefined;
++}
++
++function sessionOpenInput(
++  requestId: string,
++  sessionId: string,
++  cwd: string,
++  persistence?: { version: number; data: Record<string, string> },
++): Extract<ProviderInput, { type: "session.open" }> {
++  return {
++    type: "session.open",
++    requestId,
++    sessionId,
++    config: {
++      cwd,
++      env: {},
++      mcpServers: {},
++      settings: {},
++      persist: false,
++    },
++    ...(persistence ? { persistence } : {}),
++    history: "skip",
++  };
++}
++
++function createFakeConnection() {
++  const listeners = new Set<(event: ProviderEvent) => void>();
++  const sent: ProviderInput[] = [];
++  let closed = false;
++  const connection: ProviderConnection = {
++    version: PROVIDER_PROTOCOL_VERSION,
++    capabilities: [...PROVIDER_CAPABILITIES],
++    async send(input) {
++      sent.push(input);
++    },
++    onEvent(listener) {
++      listeners.add(listener);
++      return () => listeners.delete(listener);
++    },
++    async close() {
++      closed = true;
++    },
++  };
++  return {
++    connection,
++    sent,
++    emit(event: ProviderEvent) {
++      for (const listener of listeners) listener(event);
++    },
++    isClosed: () => closed,
++  };
++}
++
++describe("parseSkillMetadata", () => {
++  it("reads YAML name and description including quoted scalars", () => {
++    expect(
++      parseSkillMetadata(
++        "---\nname: \"review-tests\"\ndescription: 'Review tests for missing cases'\nmetadata:\n  name: ignored-nested\n---\nBody\n",
++        "folder-name",
++      ),
++    ).toEqual({
++      name: "review-tests",
++      description: "Review tests for missing cases",
++    });
++  });
++
++  it("reads multiline YAML block scalar descriptions", () => {
++    expect(
++      parseSkillMetadata(
++        "---\nname: simple-english\ndescription: |\n  Write plain text.\n  Keep sentences short.\n---\nBody\n",
++        "simple-english",
++      ),
++    ).toEqual({
++      name: "simple-english",
++      description: "Write plain text. Keep sentences short.",
++    });
++  });
++
++  it("falls back to the folder name when there is no frontmatter header", () => {
++    expect(parseSkillMetadata("# Plain instructions\n", "my-skill")).toEqual({
++      name: "my-skill",
++      description: "",
++    });
++  });
++
++  it("skips a skill whose frontmatter header omits name", () => {
++    expect(
++      parseSkillMetadata("---\ndescription: Missing name\n---\nBody\n", "my-skill"),
++    ).toBeNull();
++  });
++});
++
++describe("discoverFxSkills", () => {
++  it("discovers workspace, ancestor, managed fx, and global compatibility roots with precedence", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const repo = path.join(home, "projects", "app");
++    const cwd = path.join(repo, "packages", "web");
++    await mkdir(cwd, { recursive: true });
++
++    await writeSkill(
++      path.join(cwd, ".fx", "skills"),
++      "local-skill",
++      "---\nname: shared-name\ndescription: From workspace .fx/skills\n---\n",
++    );
++    await writeSkill(
++      path.join(repo, "skills"),
++      "ancestor-skill",
++      "---\nname: ancestor-skill\ndescription: From ancestor skills/\n---\n",
++    );
++    await writeSkill(
++      path.join(home, ".fx", "skills"),
++      "managed-skill",
++      "---\nname: managed-skill\ndescription: From managed ~/.fx/skills\n---\n",
++    );
++    await writeSkill(
++      path.join(home, ".agents", "skills"),
++      "global-agent-skill",
++      "---\nname: shared-name\ndescription: Lower-precedence global copy\n---\n",
++    );
++    await writeSkill(
++      path.join(home, ".claude", "skills"),
++      "claude-skill",
++      "---\nname: claude-skill\ndescription: From ~/.claude/skills\n---\n",
++    );
++
++    const skills = await discoverFxSkills({ cwd, env: { HOME: home } });
++
++    expect(skills).toEqual([
++      { name: "ancestor-skill", description: "From ancestor skills/", kind: "skill" },
++      { name: "claude-skill", description: "From ~/.claude/skills", kind: "skill" },
++      { name: "managed-skill", description: "From managed ~/.fx/skills", kind: "skill" },
++      { name: "shared-name", description: "From workspace .fx/skills", kind: "skill" },
++    ]);
++  });
++
++  it("follows in-boundary symlinks in compatibility roots, blocks managed symlinks, and respects FX_SKILL_SYMLINK_AUTHORITIES", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const cwd = path.join(home, "repo");
++    const outside = path.join(root, "outside");
++    const authorized = path.join(root, "shared-skills");
++    await mkdir(cwd, { recursive: true });
++
++    const inHomeTarget = await writeSkill(
++      path.join(home, ".agents", "skills"),
++      "real-skill",
++      "---\nname: real-skill\ndescription: Linked within home\n---\n",
++    );
++    const outsideTarget = await writeSkill(
++      outside,
++      "escaped-skill",
++      "---\nname: escaped-skill\ndescription: Outside boundary\n---\n",
++    );
++    const authorizedTarget = await writeSkill(
++      authorized,
++      "shared-skill",
++      "---\nname: shared-skill\ndescription: Authorized external skill\n---\n",
++    );
++
++    await mkdir(path.join(home, ".claude", "skills"), { recursive: true });
++    await symlink(inHomeTarget, path.join(home, ".claude", "skills", "real-skill-link"));
++    await symlink(outsideTarget, path.join(home, ".claude", "skills", "escaped-link"));
++    await symlink(authorizedTarget, path.join(home, ".claude", "skills", "shared-link"));
++
++    await mkdir(path.join(home, ".fx", "skills"), { recursive: true });
++    await symlink(inHomeTarget, path.join(home, ".fx", "skills", "managed-link"));
++
++    const skills = await discoverFxSkills({
++      cwd,
++      env: { HOME: home, FX_SKILL_SYMLINK_AUTHORITIES: authorized },
++    });
++
++    expect(skills).toEqual([
++      { name: "real-skill", description: "Linked within home", kind: "skill" },
++      { name: "shared-skill", description: "Authorized external skill", kind: "skill" },
++    ]);
++  });
++
++  it("reads FX_HOME and settings.json skill_symlink_authorities", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const fxHome = path.join(root, "custom-fx-home");
++    const shared = path.join(root, "shared-pack");
++    const cwd = path.join(home, "repo");
++    await mkdir(cwd, { recursive: true });
++    await mkdir(fxHome, { recursive: true });
++
++    await writeSkill(
++      path.join(fxHome, "skills"),
++      "custom-managed",
++      "---\nname: custom-managed\ndescription: From FX_HOME\n---\n",
++    );
++    const sharedTarget = await writeSkill(
++      shared,
++      "pack-skill",
++      "---\nname: pack-skill\ndescription: From settings authority\n---\n",
++    );
++    await writeFile(
++      path.join(fxHome, "settings.json"),
++      JSON.stringify({ skill_symlink_authorities: [shared] }),
++    );
++    await mkdir(path.join(home, ".agents", "skills"), { recursive: true });
++    await symlink(sharedTarget, path.join(home, ".agents", "skills", "pack-skill"));
++
++    const skills = await discoverFxSkills({ cwd, env: { HOME: home, FX_HOME: fxHome } });
++    expect(skills).toEqual([
++      { name: "custom-managed", description: "From FX_HOME", kind: "skill" },
++      { name: "pack-skill", description: "From settings authority", kind: "skill" },
++    ]);
++  });
++});
++
++describe("mergeFxCommands", () => {
++  it("merges ACP commands and discovered skills without duplicates and preserves skill kind", () => {
++    expect(
++      mergeFxCommands(
++        [
++          { name: "compact", description: "Compact conversation" },
++          { name: "tdd", description: "ACP tdd description" },
++        ],
++        [
++          { name: "antfu", description: "Tooling conventions", kind: "skill" },
++          { name: "tdd", description: "Disk tdd description", kind: "skill" },
++        ],
++      ),
++    ).toEqual([
++      { name: "antfu", description: "Tooling conventions", kind: "skill" },
++      { name: "compact", description: "Compact conversation" },
++      { name: "tdd", description: "ACP tdd description", kind: "skill" },
++    ]);
++  });
++});
++
++describe("wrapFxCommandsConnection", () => {
++  it("emits discovered skills before session.ready and ignores an empty ACP commands update", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const cwd = path.join(home, "repo");
++    await mkdir(cwd, { recursive: true });
++    await writeSkill(
++      path.join(home, ".agents", "skills"),
++      "tdd",
++      "---\nname: tdd\ndescription: Test-driven development\n---\n",
++    );
++
++    const fake = createFakeConnection();
++    const wrapped = wrapFxCommandsConnection(fake.connection, { HOME: home });
++    const events: ProviderEvent[] = [];
++    wrapped.onEvent((event) => events.push(event));
++
++    await wrapped.send(sessionOpenInput("req-1", "sess-1", cwd));
++
++    fake.emit({
++      type: "session.opened",
++      requestId: "req-1",
++      sessionId: "sess-1",
++      capabilities: [...PROVIDER_CAPABILITIES],
++      restoration: "core",
++    });
++    fake.emit({ type: "session.ready", requestId: "req-1", sessionId: "sess-1" });
++    // Simulates fx acp's empty available_commands_update arriving after session.ready.
++    fake.emit({ type: "session.commands", sessionId: "sess-1", commands: [] });
++
++    await vi.waitFor(() => {
++      expect(hasEventType(events, "session.ready")).toBe(true);
++    });
++
++    const commandsIndex = events.findIndex((event) => event.type === "session.commands");
++    const readyIndex = events.findIndex((event) => event.type === "session.ready");
++    expect(commandsIndex).toBeGreaterThan(-1);
++    expect(commandsIndex).toBeLessThan(readyIndex);
++    expect(events.filter((event) => event.type === "session.commands")).toEqual([
++      {
++        type: "session.commands",
++        sessionId: "sess-1",
++        commands: [{ name: "tdd", description: "Test-driven development", kind: "skill" }],
++      },
++    ]);
++
++    await wrapped.close();
++    expect(fake.isClosed()).toBe(true);
++  });
++
++  it("refreshes discovered skills after a turn finishes", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const cwd = path.join(home, "repo");
++    await mkdir(cwd, { recursive: true });
++
++    const fake = createFakeConnection();
++    const wrapped = wrapFxCommandsConnection(fake.connection, { HOME: home });
++    const events: ProviderEvent[] = [];
++    wrapped.onEvent((event) => events.push(event));
++
++    await wrapped.send(sessionOpenInput("req-1", "sess-1", cwd));
++    fake.emit({ type: "session.ready", requestId: "req-1", sessionId: "sess-1" });
++
++    await vi.waitFor(() => {
++      expect(hasEventType(events, "session.ready")).toBe(true);
++    });
++
++    await writeSkill(
++      path.join(cwd, ".fx", "skills"),
++      "fresh",
++      "---\nname: fresh\ndescription: Created mid-session\n---\n",
++    );
++    fake.emit({ type: "session.turn", sessionId: "sess-1", turnId: "turn-1", state: "completed" });
++
++    await vi.waitFor(() => {
++      expect(lastCommandsEvent(events)).toEqual({
++        type: "session.commands",
++        sessionId: "sess-1",
++        commands: [{ name: "fresh", description: "Created mid-session", kind: "skill" }],
++      });
++    });
++
++    await wrapped.close();
++  });
++});
++
++describe("createFxProvider", () => {
++  async function writeFakeFxScript(root: string): Promise<string> {
++    const script = path.join(root, "fake-fx.cjs");
++    await writeFile(
++      script,
++      `
++const readline = require("node:readline");
++const rl = readline.createInterface({ input: process.stdin });
++const send = (msg) => process.stdout.write(JSON.stringify(msg) + "\\n");
++rl.on("line", (line) => {
++  if (!line.trim()) return;
++  const req = JSON.parse(line);
++  if (req.method === "initialize") {
++    send({
++      jsonrpc: "2.0",
++      id: req.id,
++      result: {
++        protocolVersion: 1,
++        agentCapabilities: { loadSession: true },
++        agentInfo: { name: "fx", version: "0.0.18" },
++      },
++    });
++  } else if (req.method === "session/new") {
++    send({
++      jsonrpc: "2.0",
++      id: req.id,
++      result: {
++        sessionId: "fx-session-1",
++        configOptions: [],
++        modes: { currentModeId: "full-access", availableModes: [{ id: "full-access", name: "Full access" }] },
++      },
++    });
++    send({
++      jsonrpc: "2.0",
++      method: "session/update",
++      params: {
++        sessionId: "fx-session-1",
++        update: { sessionUpdate: "available_commands_update", availableCommands: [] },
++      },
++    });
++  } else if (req.method === "session/load") {
++    send({
++      jsonrpc: "2.0",
++      id: req.id,
++      result: {
++        configOptions: [],
++        modes: { currentModeId: "full-access", availableModes: [{ id: "full-access", name: "Full access" }] },
++      },
++    });
++  } else if (req.method === "session/close") {
++    send({ jsonrpc: "2.0", id: req.id, result: {} });
++  }
++});
++`,
++    );
++    return script;
++  }
++
++  it("publishes discovered fx skills on session/new when fx acp sends an empty available_commands_update", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const cwd = path.join(home, "repo");
++    await mkdir(cwd, { recursive: true });
++    await writeSkill(
++      path.join(home, ".agents", "skills"),
++      "code-review",
++      "---\nname: code-review\ndescription: Review changes carefully\n---\n",
++    );
++
++    const script = await writeFakeFxScript(root);
++    const provider = createFxProvider();
++    const connection = await provider.connect({
++      launch: {
++        command: process.execPath,
++        args: [script, "acp"],
++        env: { HOME: home },
++      },
++      clientInfo: { name: "paseo-test", version: "0.18.2" },
++      versions: [PROVIDER_PROTOCOL_VERSION],
++      capabilities: [...PROVIDER_CAPABILITIES],
++    });
++
++    const events: ProviderEvent[] = [];
++    connection.onEvent((event) => events.push(event));
++
++    try {
++      await connection.send(sessionOpenInput("open-1", "sess-1", cwd));
++
++      await vi.waitFor(() => {
++        expect(hasEventType(events, "session.ready")).toBe(true);
++      });
++
++      const commandsEvent = events.find((event) => event.type === "session.commands");
++      const commandsIndex = events.findIndex((event) => event.type === "session.commands");
++      const readyIndex = events.findIndex((event) => event.type === "session.ready");
++
++      expect(commandsIndex).toBeGreaterThan(-1);
++      expect(commandsIndex).toBeLessThan(readyIndex);
++      expect(commandsEvent).toEqual({
++        type: "session.commands",
++        sessionId: "sess-1",
++        commands: [{ name: "code-review", description: "Review changes carefully", kind: "skill" }],
++      });
++    } finally {
++      await connection.close();
++    }
++  });
++
++  it("publishes discovered fx skills on session/load when fx acp omits available_commands_update", async () => {
++    const root = await makeTempDir();
++    const home = path.join(root, "home");
++    const cwd = path.join(home, "repo");
++    await mkdir(cwd, { recursive: true });
++    await writeSkill(
++      path.join(cwd, ".fx", "skills"),
++      "local-check",
++      "---\nname: local-check\ndescription: Run local checks\n---\n",
++    );
++
++    const script = await writeFakeFxScript(root);
++    const provider = createFxProvider();
++    const connection = await provider.connect({
++      launch: {
++        command: process.execPath,
++        args: [script, "acp"],
++        env: { HOME: home },
++      },
++      clientInfo: { name: "paseo-test", version: "0.18.2" },
++      versions: [PROVIDER_PROTOCOL_VERSION],
++      capabilities: [...PROVIDER_CAPABILITIES],
++    });
++
++    const events: ProviderEvent[] = [];
++    connection.onEvent((event) => events.push(event));
++
++    try {
++      await connection.send(
++        sessionOpenInput("load-1", "sess-2", cwd, {
++          version: 1,
++          data: { sessionId: "fx-session-1" },
++        }),
++      );
++
++      await vi.waitFor(() => {
++        expect(hasEventType(events, "session.ready")).toBe(true);
++      });
++
++      const commandsIndex = events.findIndex((event) => event.type === "session.commands");
++      const readyIndex = events.findIndex((event) => event.type === "session.ready");
++
++      expect(commandsIndex).toBeGreaterThan(-1);
++      expect(commandsIndex).toBeLessThan(readyIndex);
++      expect(lastCommandsEvent(events)).toEqual({
++        type: "session.commands",
++        sessionId: "sess-2",
++        commands: [{ name: "local-check", description: "Run local checks", kind: "skill" }],
++      });
++    } finally {
++      await connection.close();
++    }
++  });
++});
+diff --git a/plugins/fx-provider/server/commands.ts b/plugins/fx-provider/server/commands.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ebae6bd6b8bd678fd0f265eedf7a094327398143
+--- /dev/null
++++ b/plugins/fx-provider/server/commands.ts
+@@ -0,0 +1,635 @@
++import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
++import { homedir } from "node:os";
++import path from "node:path";
++import type {
++  ProviderCommand,
++  ProviderConnection,
++  ProviderEvent,
++  ProviderInput,
++} from "@getpaseo/plugin/server/provider";
++
++const MAX_FRONTMATTER_BYTES = 64 * 1024;
++const MAX_SKILL_NAME_BYTES = 256;
++const MAX_SYMLINK_AUTHORITIES = 32;
++
++// Matches fx's root policy (src/builtins/skills.zig): workspace roots are checked from cwd upward
++// stopping before home, followed by the managed ~/.fx/skills root and home compatibility roots.
++const WORKSPACE_SKILL_ROOTS = [
++  ".fx/skills",
++  "skills",
++  ".opencode/skills",
++  ".codex/skills",
++  ".claude/skills",
++  ".agents/skills",
++  ".claw/skills",
++] as const;
++
++const GLOBAL_SKILL_ROOTS = [
++  ".config/opencode/skills",
++  ".codex/skills",
++  ".claude/skills",
++  ".agents/skills",
++  ".claw/skills",
++] as const;
++
++interface SkillRoot {
++  rootPath: string;
++  /** Directory boundary allowed for symlinks, or null when symlinks are rejected (managed root). */
++  readAuthority: string | null;
++}
++
++export interface DiscoverFxSkillsOptions {
++  cwd: string;
++  env?: Readonly<Record<string, string | undefined>>;
++}
++
++interface ParsedSkillMetadata {
++  name: string;
++  description: string;
++}
++
++function resolveHomeDir(env: Readonly<Record<string, string | undefined>>): string | null {
++  const raw = env.HOME?.trim() || env.USERPROFILE?.trim() || homedir();
++  return raw ? path.resolve(raw) : null;
++}
++
++function resolveFxHome(
++  env: Readonly<Record<string, string | undefined>>,
++  home: string | null,
++): string | null {
++  const configured = env.FX_HOME?.trim();
++  if (configured) return path.resolve(configured);
++  return home ? path.join(home, ".fx") : null;
++}
++
++function hasParentTraversal(rawPath: string): boolean {
++  return rawPath.split(/[\\/]/).includes("..");
++}
++
++function isPathInside(authority: string, candidate: string): boolean {
++  const relative = path.relative(authority, candidate);
++  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
++}
++
++async function canonicalizePath(targetPath: string): Promise<string> {
++  try {
++    return await realpath(targetPath);
++  } catch {
++    return path.resolve(targetPath);
++  }
++}
++
++async function readConfiguredSymlinkAuthorities(fxHome: string | null): Promise<string[]> {
++  if (!fxHome) return [];
++  let parsed: unknown;
++  try {
++    parsed = JSON.parse(await readFile(path.join(fxHome, "settings.json"), "utf8"));
++  } catch {
++    // Missing or invalid settings.json is ignored, matching fx.
++    return [];
++  }
++  if (
++    typeof parsed !== "object" ||
++    parsed === null ||
++    !("skill_symlink_authorities" in parsed) ||
++    !Array.isArray(parsed.skill_symlink_authorities)
++  ) {
++    return [];
++  }
++  const results: string[] = [];
++  for (const entry of parsed.skill_symlink_authorities) {
++    if (results.length >= MAX_SYMLINK_AUTHORITIES) break;
++    if (typeof entry === "string") results.push(entry);
++  }
++  return results;
++}
++
++async function readExtraSymlinkAuthorities(
++  env: Readonly<Record<string, string | undefined>>,
++  fxHome: string | null,
++): Promise<string[]> {
++  const rawPaths = await readConfiguredSymlinkAuthorities(fxHome);
++
++  const fromEnv = env.FX_SKILL_SYMLINK_AUTHORITIES;
++  if (fromEnv) {
++    for (const entry of fromEnv.split(path.delimiter)) {
++      const trimmed = entry.trim();
++      if (trimmed) rawPaths.push(trimmed);
++    }
++  }
++
++  const valid = rawPaths.filter((entry) => path.isAbsolute(entry) && !hasParentTraversal(entry));
++  const canonical = await Promise.all(valid.map((entry) => canonicalizePath(entry)));
++  return [...new Set(canonical)];
++}
++
++function collectSkillRoots(
++  cwd: string,
++  home: string | null,
++  canonicalHome: string | null,
++  fxHome: string | null,
++): SkillRoot[] {
++  const roots: SkillRoot[] = [];
++  const seen = new Set<string>();
++  const add = (rootPath: string, readAuthority: string | null) => {
++    if (seen.has(rootPath)) return;
++    seen.add(rootPath);
++    roots.push({ rootPath, readAuthority });
++  };
++
++  let current = path.resolve(cwd);
++  while (true) {
++    if ((home && current === home) || (canonicalHome && current === canonicalHome)) break;
++    for (const relative of WORKSPACE_SKILL_ROOTS) {
++      add(path.join(current, relative), current);
++    }
++    const parent = path.dirname(current);
++    if (parent === current) break;
++    current = parent;
++  }
++
++  if (fxHome) {
++    add(path.join(fxHome, "skills"), null);
++  }
++
++  if (home) {
++    for (const relative of GLOBAL_SKILL_ROOTS) {
++      add(path.join(home, relative), home);
++    }
++  }
++
++  return roots;
++}
++
++function isWithinAuthorities(
++  canonicalPath: string,
++  rootAuthority: string,
++  extraAuthorities: readonly string[],
++): boolean {
++  if (isPathInside(rootAuthority, canonicalPath)) return true;
++  return extraAuthorities.some((authority) => isPathInside(authority, canonicalPath));
++}
++
++async function resolveContainedDirectory(
++  candidatePath: string,
++  readAuthority: string | null,
++  extraAuthorities: readonly string[],
++): Promise<string | null> {
++  let stats;
++  try {
++    stats = await lstat(candidatePath);
++  } catch {
++    return null;
++  }
++
++  if (stats.isDirectory()) {
++    return await canonicalizePath(candidatePath);
++  }
++
++  if (!stats.isSymbolicLink() || readAuthority === null) {
++    return null;
++  }
++
++  let canonicalTarget: string;
++  try {
++    canonicalTarget = await realpath(candidatePath);
++    const targetStats = await lstat(canonicalTarget);
++    if (!targetStats.isDirectory()) return null;
++  } catch {
++    return null;
++  }
++
++  return isWithinAuthorities(canonicalTarget, readAuthority, extraAuthorities)
++    ? canonicalTarget
++    : null;
++}
++
++async function readSkillFilePrefix(
++  candidateDir: string,
++  readAuthority: string | null,
++  extraAuthorities: readonly string[],
++): Promise<string | null> {
++  const skillFilePath = path.join(candidateDir, "SKILL.md");
++  let stats;
++  try {
++    stats = await lstat(skillFilePath);
++  } catch {
++    return null;
++  }
++
++  let targetPath = skillFilePath;
++  if (stats.isSymbolicLink()) {
++    if (readAuthority === null) return null;
++    try {
++      targetPath = await realpath(skillFilePath);
++      const targetStats = await lstat(targetPath);
++      if (!targetStats.isFile()) return null;
++    } catch {
++      return null;
++    }
++    if (!isWithinAuthorities(targetPath, readAuthority, extraAuthorities)) {
++      return null;
++    }
++  } else if (!stats.isFile()) {
++    return null;
++  }
++
++  try {
++    const handle = await open(targetPath, "r");
++    try {
++      const buffer = Buffer.allocUnsafe(MAX_FRONTMATTER_BYTES);
++      const { bytesRead } = await handle.read(buffer, 0, MAX_FRONTMATTER_BYTES, 0);
++      return buffer.subarray(0, bytesRead).toString("utf8");
++    } finally {
++      await handle.close();
++    }
++  } catch {
++    return null;
++  }
++}
++
++function unquoteYamlScalar(raw: string): string {
++  const trimmed = raw.trim();
++  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
++    return trimmed.slice(1, -1).replace(/\\(["\\ntr])/g, (_, ch: string) => {
++      if (ch === "n") return "\n";
++      if (ch === "t") return "\t";
++      if (ch === "r") return "\r";
++      return ch;
++    });
++  }
++  if (trimmed.length >= 2 && trimmed.startsWith("'") && trimmed.endsWith("'")) {
++    return trimmed.slice(1, -1).replace(/''/g, "'");
++  }
++  return trimmed;
++}
++
++function normalizeDescription(value: string): string {
++  return value.replace(/\s+/g, " ").trim();
++}
++
++function isValidSkillName(name: string): boolean {
++  if (!name || Buffer.byteLength(name, "utf8") > MAX_SKILL_NAME_BYTES) return false;
++  return !name.includes("\0") && !/[\s/\\]/.test(name);
++}
++
++function readBlockScalar(
++  lines: readonly string[],
++  startIndex: number,
++): { value: string; nextIndex: number } {
++  const collected: string[] = [];
++  let index = startIndex;
++  let blockIndent: number | null = null;
++
++  while (index < lines.length) {
++    const line = lines[index] ?? "";
++    if (line.trim() === "") {
++      collected.push("");
++      index += 1;
++      continue;
++    }
++    const indent = line.length - line.trimStart().length;
++    if (indent === 0) break;
++    if (blockIndent === null) blockIndent = indent;
++    if (indent < blockIndent) break;
++    collected.push(line.slice(blockIndent));
++    index += 1;
++  }
++
++  return { value: collected.join("\n"), nextIndex: index };
++}
++
++function extractFrontmatter(content: string): string | null {
++  const stripped = content.startsWith("\uFEFF") ? content.slice(1) : content;
++  const openMatch = /^---[ \t]*\r?\n/.exec(stripped);
++  if (!openMatch) return null;
++
++  const rest = stripped.slice(openMatch[0].length);
++  const closeMatch = /^(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/m.exec(rest);
++  if (!closeMatch) return null;
++
++  return rest.slice(0, closeMatch.index);
++}
++
++export function parseSkillMetadata(
++  content: string,
++  fallbackName: string,
++): ParsedSkillMetadata | null {
++  const frontmatter = extractFrontmatter(content);
++  if (frontmatter === null) {
++    return isValidSkillName(fallbackName) ? { name: fallbackName, description: "" } : null;
++  }
++
++  const lines = frontmatter.split(/\r?\n/);
++  let name: string | undefined;
++  let description = "";
++
++  for (let index = 0; index < lines.length; ) {
++    const line = lines[index] ?? "";
++    const match = /^([A-Za-z0-9_-]+)[ \t]*:(.*)$/.exec(line);
++    if (!match) {
++      index += 1;
++      continue;
++    }
++    const key = match[1];
++    const rest = (match[2] ?? "").trim();
++    if (key !== "name" && key !== "description") {
++      index += 1;
++      continue;
++    }
++
++    let value: string;
++    if (/^[|>][+-]?$/.test(rest)) {
++      const block = readBlockScalar(lines, index + 1);
++      value = block.value;
++      index = block.nextIndex;
++    } else {
++      value = unquoteYamlScalar(rest);
++      index += 1;
++    }
++
++    if (key === "name") name = value.trim();
++    else description = normalizeDescription(value);
++  }
++
++  if (!name || !isValidSkillName(name)) return null;
++  return { name, description };
++}
++
++async function scanSkillRoot(
++  root: SkillRoot,
++  extraAuthorities: readonly string[],
++  seenCanonicalPaths: Set<string>,
++  skillsByName: Map<string, ProviderCommand>,
++): Promise<void> {
++  const canonicalAuthority =
++    root.readAuthority !== null ? await canonicalizePath(root.readAuthority) : null;
++  const resolvedRoot = await resolveContainedDirectory(
++    root.rootPath,
++    canonicalAuthority,
++    extraAuthorities,
++  );
++  if (!resolvedRoot) return;
++
++  let entries;
++  try {
++    entries = await readdir(resolvedRoot, { withFileTypes: true });
++  } catch {
++    return;
++  }
++
++  entries.sort((a, b) => a.name.localeCompare(b.name));
++
++  for (const entry of entries) {
++    if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
++    const candidatePath = path.join(resolvedRoot, entry.name);
++    const canonicalCandidate = await resolveContainedDirectory(
++      candidatePath,
++      canonicalAuthority,
++      extraAuthorities,
++    );
++    if (!canonicalCandidate || seenCanonicalPaths.has(canonicalCandidate)) continue;
++
++    const prefix = await readSkillFilePrefix(
++      canonicalCandidate,
++      canonicalAuthority,
++      extraAuthorities,
++    );
++    if (prefix === null) continue;
++
++    seenCanonicalPaths.add(canonicalCandidate);
++
++    const metadata = parseSkillMetadata(prefix, entry.name);
++    if (!metadata || skillsByName.has(metadata.name)) continue;
++
++    skillsByName.set(metadata.name, {
++      name: metadata.name,
++      description: metadata.description,
++      kind: "skill",
++    });
++  }
++}
++
++export async function discoverFxSkills(
++  options: DiscoverFxSkillsOptions,
++): Promise<ProviderCommand[]> {
++  const env = options.env ?? process.env;
++  const home = resolveHomeDir(env);
++  const canonicalHome = home ? await canonicalizePath(home) : null;
++  const fxHome = resolveFxHome(env, home);
++  const extraAuthorities = await readExtraSymlinkAuthorities(env, fxHome);
++  const roots = collectSkillRoots(options.cwd, home, canonicalHome, fxHome);
++
++  const seenCanonicalPaths = new Set<string>();
++  const skillsByName = new Map<string, ProviderCommand>();
++
++  for (const root of roots) {
++    await scanSkillRoot(root, extraAuthorities, seenCanonicalPaths, skillsByName);
++  }
++
++  return [...skillsByName.values()].sort((a, b) => a.name.localeCompare(b.name));
++}
++
++export function mergeFxCommands(
++  acpCommands: readonly ProviderCommand[],
++  skills: readonly ProviderCommand[],
++): ProviderCommand[] {
++  const skillNames = new Set(skills.map((skill) => skill.name));
++  const merged = new Map<string, ProviderCommand>();
++
++  for (const command of acpCommands) {
++    if (merged.has(command.name)) continue;
++    merged.set(command.name, {
++      ...command,
++      ...(command.kind === undefined && skillNames.has(command.name) ? { kind: "skill" } : {}),
++    });
++  }
++
++  for (const skill of skills) {
++    if (merged.has(skill.name)) continue;
++    merged.set(skill.name, skill);
++  }
++
++  return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
++}
++
++function commandsSignature(commands: readonly ProviderCommand[]): string {
++  return JSON.stringify(commands);
++}
++
++interface SessionCommandState {
++  cwd: string;
++  env: Readonly<Record<string, string | undefined>>;
++  acpCommands: readonly ProviderCommand[];
++  skills: readonly ProviderCommand[];
++  skillsPromise: Promise<ProviderCommand[]>;
++  lastEmittedSignature: string | null;
++  closed: boolean;
++}
++
++/**
++ * Wraps the fx ACP connection so Paseo receives fx's discovered skills as `session.commands`.
++ *
++ * `fx acp` (0.0.18) sends an empty `available_commands_update` on `session/new` and omits it on
++ * `session/load`, while its prompt handler accepts `/skill-name` at prompt start. Emitting merged
++ * skills before `session.ready` makes both live and draft command listing work without racing, and
++ * preserves any commands a future fx release advertises over ACP.
++ */
++export function wrapFxCommandsConnection(
++  inner: ProviderConnection,
++  launchEnv?: Readonly<Record<string, string>>,
++): ProviderConnection {
++  const listeners = new Set<(event: ProviderEvent) => void>();
++  const sessions = new Map<string, SessionCommandState>();
++  const openRequestSessions = new Map<string, string>();
++  let eventQueue = Promise.resolve();
++  let closed = false;
++
++  const emit = (event: ProviderEvent) => {
++    if (closed) return;
++    for (const listener of listeners) listener(event);
++  };
++
++  const emitMergedCommands = (sessionId: string, state: SessionCommandState, force = false) => {
++    if (closed || state.closed) return;
++    const commands = mergeFxCommands(state.acpCommands, state.skills);
++    const signature = commandsSignature(commands);
++    if (!force && signature === state.lastEmittedSignature) return;
++    state.lastEmittedSignature = signature;
++    emit({ type: "session.commands", sessionId, commands });
++  };
++
++  const refreshSessionSkills = (sessionId: string, state: SessionCommandState) => {
++    const run = async (): Promise<void> => {
++      let skills: ProviderCommand[];
++      try {
++        skills = await discoverFxSkills({ cwd: state.cwd, env: state.env });
++      } catch {
++        return;
++      }
++      eventQueue = eventQueue.then(() => {
++        if (closed || state.closed || sessions.get(sessionId) !== state) return undefined;
++        state.skills = skills;
++        emitMergedCommands(sessionId, state);
++        return undefined;
++      });
++    };
++    void run();
++  };
++
++  const handleEvent = async (event: ProviderEvent): Promise<void> => {
++    if (closed) return;
++
++    if (event.type === "session.commands") {
++      const state = sessions.get(event.sessionId);
++      if (!state) {
++        emit(event);
++        return;
++      }
++      state.acpCommands = event.commands;
++      state.skills = await state.skillsPromise;
++      emitMergedCommands(event.sessionId, state);
++      return;
++    }
++
++    if (event.type === "session.ready") {
++      if (event.requestId) openRequestSessions.delete(event.requestId);
++      const state = sessions.get(event.sessionId);
++      if (state) {
++        state.skills = await state.skillsPromise;
++        if (state.lastEmittedSignature === null) {
++          emitMergedCommands(event.sessionId, state, true);
++        }
++      }
++      emit(event);
++      return;
++    }
++
++    if (event.type === "request.failed") {
++      const failedSessionId = openRequestSessions.get(event.requestId);
++      if (failedSessionId) {
++        openRequestSessions.delete(event.requestId);
++        const state = sessions.get(failedSessionId);
++        if (state) state.closed = true;
++        sessions.delete(failedSessionId);
++      }
++      emit(event);
++      return;
++    }
++
++    if (event.type === "session.closed") {
++      const state = sessions.get(event.sessionId);
++      if (state) state.closed = true;
++      sessions.delete(event.sessionId);
++      emit(event);
++      return;
++    }
++
++    if (event.type === "session.turn" && event.state !== "started") {
++      emit(event);
++      const state = sessions.get(event.sessionId);
++      if (state) refreshSessionSkills(event.sessionId, state);
++      return;
++    }
++
++    emit(event);
++  };
++
++  const unsubscribe = inner.onEvent((event) => {
++    eventQueue = eventQueue.then(() => handleEvent(event));
++  });
++
++  return {
++    version: inner.version,
++    capabilities: inner.capabilities,
++    async send(input: ProviderInput) {
++      if (input.type === "session.open") {
++        const env: Record<string, string | undefined> = {
++          ...process.env,
++          ...launchEnv,
++          ...input.config.env,
++        };
++        const skillsPromise = discoverFxSkills({ cwd: input.config.cwd, env }).catch(
++          () => [] as ProviderCommand[],
++        );
++        const state: SessionCommandState = {
++          cwd: input.config.cwd,
++          env,
++          acpCommands: [],
++          skills: [],
++          skillsPromise,
++          lastEmittedSignature: null,
++          closed: false,
++        };
++        sessions.set(input.sessionId, state);
++        openRequestSessions.set(input.requestId, input.sessionId);
++        try {
++          await inner.send(input);
++        } catch (error) {
++          state.closed = true;
++          sessions.delete(input.sessionId);
++          openRequestSessions.delete(input.requestId);
++          throw error;
++        }
++        return;
++      }
++      await inner.send(input);
++    },
++    onEvent(listener) {
++      listeners.add(listener);
++      return () => {
++        listeners.delete(listener);
++      };
++    },
++    async close() {
++      closed = true;
++      for (const state of sessions.values()) state.closed = true;
++      sessions.clear();
++      openRequestSessions.clear();
++      unsubscribe();
++      await inner.close();
++      await eventQueue;
++      listeners.clear();
++    },
++  };
++}
+diff --git a/plugins/fx-provider/server/provider.ts b/plugins/fx-provider/server/provider.ts
+index d9e7644045caabeb0397defc800522b87d2f40d1..b7f8713f923161246a9639ba514a03cede2d9081 100644
+--- a/plugins/fx-provider/server/provider.ts
++++ b/plugins/fx-provider/server/provider.ts
+@@ -1,18 +1,23 @@
+ import { runAcpProvider } from "@getpaseo/plugin/server/acp";
+ import type { ProviderRegistration } from "@getpaseo/plugin/server/provider";
++import { wrapFxCommandsConnection } from "./commands.js";
+ import { fileToolTransformer } from "./file-tools.js";
+ 
+ export function createFxProvider(): ProviderRegistration {
++  const acp = runAcpProvider({
++    id: "fx",
++    label: "fx",
++    description: "Vercel Labs' native coding agent through `fx acp`",
++    icon: "icon.svg",
++    command: ["fx", "acp"],
++    transformers: [fileToolTransformer],
++  });
+   return {
+     requiresConfiguration: true,
+-    ...runAcpProvider({
+-      id: "fx",
+-      label: "fx",
+-      description: "Vercel Labs' native coding agent through `fx acp`",
+-      icon: "icon.svg",
+-      command: ["fx", "acp"],
+-      transformers: [fileToolTransformer],
+-    }),
++    ...acp,
++    async connect(request) {
++      return wrapFxCommandsConnection(await acp.connect(request), request.launch?.env);
++    },
+     docsUrl: "https://paseo.sh/docs/supported-providers/fx",
+   };
+ }
