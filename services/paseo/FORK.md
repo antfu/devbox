@@ -534,6 +534,29 @@ patches refer to them in their `Fork-Change` trailer.
   request); prompts in Settings → Quick actions.
 - Drop when: upstream reacts to change request events on its own; drop together with F-21.
 
+### F-23: Auto-select the matching project in New workspace from pasted GitHub URLs
+
+- Status: active, ours only
+- Requested: 2026-12-02, "also add auto github url detection for project selection (if match), not only the
+  branch detection"
+- Why: pasting a GitHub URL (repo, PR, issue, blob, tree) in New workspace only auto-attached the PR and
+  selected its branch when that repository's project was already selected. New workspace's composer and
+  project picker are app UI, which no plugin hook reaches.
+- Patches: `feat(app): auto-select matching project from pasted GitHub URLs`
+- Touches: app new `screens/new-workspace/project-url-detect.ts` and `project-url-detect.test.tsx`; a hook
+  in `screens/new-workspace-screen.tsx`; a small change in `composer/forge-auto-attach.ts`
+  (`suppressRefsCarriedAcrossTargets` clears `removedRefKeys` when `remoteUrl` changes to a different repo
+  so a pasted PR URL chains immediately into PR attachment and branch selection) and its test.
+- Compatibility: web UI only; no wire or daemon change, so no feature flag. Watches New workspace prompt
+  text in both chat and terminal prompt modes for newly added GitHub URLs, normalizes them to
+  `github.com/<owner>/<repo>` (ignoring GitHub non-repo top-level paths like `/settings` or `/orgs`), and
+  matches against selectable projects' `remote:github.com/...` keys across all hosts (preferring the
+  currently selected host; F-15 switches host when the project lives on another host). Tracks seen repo keys
+  per draft so initial drafts are not hijacked and manual project-picker overrides stick while the URL stays
+  in the prompt. Checked: upstream format, lint, typecheck (`@getpaseo/app`) and unit tests (27 tests across
+  `project-url-detect.test.tsx` and `forge-auto-attach.test.tsx`); not checked in a browser yet.
+- Drop when: upstream auto-selects the matching project from pasted forge URLs in New workspace.
+
 ## Sync log
 
 One line per rebase onto a new upstream base, newest first.

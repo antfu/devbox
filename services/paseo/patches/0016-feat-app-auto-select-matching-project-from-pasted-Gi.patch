@@ -1,0 +1,574 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Anthony Fu (via agent)" <reg-github-bot@antfu.me>
+Date: Wed, 2 Dec 2026 07:29:39 +0000
+Subject: [PATCH] feat(app): auto-select matching project from pasted GitHub
+ URLs
+
+Pasting a GitHub URL (repo, PR, issue, blob, tree, etc.) in New workspace previously only detected the PR branch when the matching project was already selected.
+
+Watch the New workspace composer text (chat and terminal prompt modes) for newly entered GitHub URLs, match their normalized github.com/<owner>/<repo> against selectable projects across all hosts (preferring the currently selected host), and auto-select the matching project. Track seen repo keys so manual overrides in the project picker are preserved while the URL stays in the prompt.
+
+Also clear forge-auto-attach's suppressed ref keys when both cwd and remoteUrl change to a different repository so a pasted PR URL chains immediately into PR attachment and branch detection after auto-selecting the project.
+
+Fork-Change: F-23
+---
+ .../src/composer/forge-auto-attach.test.tsx   |  38 ++-
+ .../app/src/composer/forge-auto-attach.ts     |  21 +-
+ .../app/src/screens/new-workspace-screen.tsx  |  10 +
+ .../new-workspace/project-url-detect.test.tsx | 219 ++++++++++++++++++
+ .../new-workspace/project-url-detect.ts       | 179 ++++++++++++++
+ 5 files changed, 463 insertions(+), 4 deletions(-)
+ create mode 100644 packages/app/src/screens/new-workspace/project-url-detect.test.tsx
+ create mode 100644 packages/app/src/screens/new-workspace/project-url-detect.ts
+
+diff --git a/packages/app/src/composer/forge-auto-attach.test.tsx b/packages/app/src/composer/forge-auto-attach.test.tsx
+index 6027ca6d824b9ce2619080baafc2fab323aa68a5..f33fc39514e6594a4a1945d45a725fbf3b1a40ce 100644
+--- a/packages/app/src/composer/forge-auto-attach.test.tsx
++++ b/packages/app/src/composer/forge-auto-attach.test.tsx
+@@ -133,12 +133,13 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
+   const [text, setText] = useState(input.initialText ?? "");
+   const [searchClient, setSearchClient] = useState(client);
+   const [workingDirectory, setWorkingDirectory] = useState(input.initialCwd ?? cwd);
++  const [remote, setRemote] = useState(input.remote ?? remoteUrl);
+   const [attachments, setAttachments] = useState<UserComposerAttachment[]>(
+     input.initialAttachments ?? [],
+   );
+   const autoAttach = useComposerForgeAutoAttach({
+     text,
+-    remoteUrl: input.remote ?? remoteUrl,
++    remoteUrl: remote,
+     attachments,
+     client: searchClient,
+     isConnected: true,
+@@ -154,6 +155,7 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
+     setText,
+     setSearchClient,
+     setWorkingDirectory,
++    setRemote,
+     attachments,
+     setAttachments,
+     isResolving: autoAttach.isResolving,
+@@ -722,4 +724,38 @@ describe("useComposerForgeAutoAttach", () => {
+     expect(replacementClient.calls).toEqual([]);
+     vi.useRealTimers();
+   });
++
++  it("attaches a pasted PR URL after switching to the matching repository's project", async () => {
++    vi.useFakeTimers();
++    const client = createSearchClient([pr101]);
++    const onChangeRequestAdded = vi.fn();
++    const { result } = renderHook(
++      () =>
++        useHarness(client, {
++          initialCwd: "/other-repo",
++          remote: "git@github.com:other/devbox.git",
++          onChangeRequestAdded,
++        }),
++      { wrapper: createWrapper() },
++    );
++
++    act(() => {
++      result.current.setText("Review https://github.com/acme/paseo/pull/101");
++    });
++    await flushDebounce();
++    expect(client.calls).toEqual([]);
++
++    // Project auto-selection switches both cwd and remoteUrl to the pasted PR's repo.
++    act(() => {
++      result.current.setWorkingDirectory("/repo");
++      result.current.setRemote(remoteUrl);
++    });
++    await flushDebounce();
++
++    await vi.waitFor(() => {
++      expect(result.current.attachments).toEqual([{ kind: "forge_change_request", item: pr101 }]);
++      expect(onChangeRequestAdded).toHaveBeenCalledWith(pr101);
++    });
++    vi.useRealTimers();
++  });
+ });
+diff --git a/packages/app/src/composer/forge-auto-attach.ts b/packages/app/src/composer/forge-auto-attach.ts
+index 1d1ddd206d53da62ec9360667a297c41cf6c40e8..f794bfd66bcfaea8f05cc7075bdfead98d9335e6 100644
+--- a/packages/app/src/composer/forge-auto-attach.ts
++++ b/packages/app/src/composer/forge-auto-attach.ts
+@@ -50,7 +50,11 @@ export function useComposerForgeAutoAttach(
+   const removedRefKeysRef = useRef(new Set<string>());
+   const presentChangeRequestKeysRef = useRef(new Set<string>());
+   const activeLookupsRef = useRef(new Set<ActiveForgeLookup>());
+-  const previousTargetRef = useRef({ serverId: params.serverId, cwd: params.cwd });
++  const previousTargetRef = useRef({
++    serverId: params.serverId,
++    cwd: params.cwd,
++    remoteUrl: params.remoteUrl,
++  });
+   const [resolvingRefCounts, setResolvingRefCounts] = useState<ReadonlyMap<string, number>>(
+     () => new Map(),
+   );
+@@ -236,7 +240,7 @@ function suppressRefsCarriedAcrossTargets({
+   removedRefKeys,
+ }: {
+   params: ComposerForgeAutoAttachInput;
+-  previousTargetRef: RefObject<{ serverId: string; cwd: string }>;
++  previousTargetRef: RefObject<{ serverId: string; cwd: string; remoteUrl?: string | null }>;
+   removedRefKeys: Set<string>;
+ }): void {
+   const previous = previousTargetRef.current;
+@@ -244,8 +248,19 @@ function suppressRefsCarriedAcrossTargets({
+     previous.cwd.trim().length > 0 &&
+     params.cwd.trim().length > 0 &&
+     (previous.serverId !== params.serverId || previous.cwd !== params.cwd);
+-  previousTargetRef.current = { serverId: params.serverId, cwd: params.cwd };
++  const remoteChanged = (previous.remoteUrl ?? null) !== (params.remoteUrl ?? null);
++  previousTargetRef.current = {
++    serverId: params.serverId,
++    cwd: params.cwd,
++    remoteUrl: params.remoteUrl,
++  };
+   if (!targetChanged) return;
++  if (remoteChanged) {
++    // Switching to another repository (e.g. auto-selecting a project from a pasted GitHub URL)
++    // should allow refs belonging to the new repository to attach rather than suppressing them.
++    removedRefKeys.clear();
++    return;
++  }
+ 
+   for (const ref of extractForgeRefs(params.text, params.remoteUrl)) {
+     removedRefKeys.add(forgeRefKey(ref));
+diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
+index ee600df6c59d1fa6c67b6494cd8fc7811722f31c..65d0a3983791410a170e72926cbf5d26b9c71532 100644
+--- a/packages/app/src/screens/new-workspace-screen.tsx
++++ b/packages/app/src/screens/new-workspace-screen.tsx
+@@ -122,6 +122,7 @@ import {
+ } from "./new-workspace-initial-context";
+ import { buildNewWorkspaceProjectIconTargets } from "./new-workspace/project-icon-targets";
+ import { useNewWorkspaceProjectPicker } from "./new-workspace/project-picker";
++import { useAutoSelectProjectFromGitHubUrl } from "./new-workspace/project-url-detect";
+ import {
+   useExistingWorktrees,
+   useProjectWorktrees,
+@@ -1259,6 +1260,15 @@ export function NewWorkspaceScreen({
+     [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
+   );
+ 
++  useAutoSelectProjectFromGitHubUrl({
++    textSource: chatDraft.textSource,
++    terminalText: isTerminalLaunch && terminalTakesPrompt ? terminalPromptText : null,
++    projectByOptionId,
++    selectedProject,
++    selectedServerId,
++    onSelectProjectOption: handleSelectProjectOption,
++  });
++
+   const handleSelectWorkspaceHost = useCallback(
+     (id: string) => {
+       handleSelectHost(id);
+diff --git a/packages/app/src/screens/new-workspace/project-url-detect.test.tsx b/packages/app/src/screens/new-workspace/project-url-detect.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ff4d6a6ca3573f5da52312aa981e0fd5eb2e2bb8
+--- /dev/null
++++ b/packages/app/src/screens/new-workspace/project-url-detect.test.tsx
+@@ -0,0 +1,219 @@
++/**
++ * @vitest-environment jsdom
++ */
++import { act, renderHook } from "@testing-library/react";
++import { describe, expect, it, vi } from "vitest";
++import type { HostProjectListItem } from "@/projects/host-projects";
++import {
++  extractGitHubRepoKeys,
++  findMatchingProjectForGitHubRepo,
++  projectGitHubRepoKey,
++  useAutoSelectProjectFromGitHubUrl,
++  type ProjectUrlTextSource,
++} from "./project-url-detect";
++
++function makeProject(
++  viewKey: string,
++  hostIds: string[],
++  projectKey: string | null = viewKey,
++): HostProjectListItem {
++  return {
++    viewKey,
++    projectKey,
++    projectName: viewKey.split("/").at(-1) ?? viewKey,
++    projectKind: "git",
++    iconWorkingDir: `/repos/${viewKey}`,
++    hosts: hostIds.map((serverId) => ({
++      serverId,
++      projectId: `${serverId}:${viewKey}`,
++      iconWorkingDir: `/repos/${viewKey}`,
++      worktreeSupport: "supported",
++    })),
++    workspaceKeys: [],
++  };
++}
++
++function createTextSource(initial = "") {
++  let value = initial;
++  const listeners = new Set<() => void>();
++  const source: ProjectUrlTextSource = {
++    getSnapshot: () => value,
++    subscribe: (listener) => {
++      listeners.add(listener);
++      return () => listeners.delete(listener);
++    },
++  };
++  return {
++    source,
++    setText: (next: string) => {
++      value = next;
++      for (const listener of listeners) listener();
++    },
++  };
++}
++
++describe("extractGitHubRepoKeys", () => {
++  it("extracts normalized owner/repo keys from GitHub repo, PR, issue and file URLs", () => {
++    expect(
++      extractGitHubRepoKeys(
++        "Check https://github.com/ViteJS/Vite/pull/1234, https://www.github.com/antfu/devbox/issues/9. and https://github.com/nuxt/devtools/blob/main/README.md",
++      ),
++    ).toEqual(["github.com/vitejs/vite", "github.com/antfu/devbox", "github.com/nuxt/devtools"]);
++  });
++
++  it("deduplicates repeated URLs for the same repo and strips trailing .git", () => {
++    expect(
++      extractGitHubRepoKeys(
++        "https://github.com/vitejs/vite.git https://github.com/vitejs/vite/pull/10",
++      ),
++    ).toEqual(["github.com/vitejs/vite"]);
++  });
++
++  it("ignores non-GitHub URLs and GitHub non-repository routes", () => {
++    expect(
++      extractGitHubRepoKeys(
++        "https://gitlab.com/acme/app/merge_requests/1 https://github.com/settings/tokens https://github.com/orgs/vitejs/repositories",
++      ),
++    ).toEqual([]);
++  });
++});
++
++describe("projectGitHubRepoKey", () => {
++  it("normalizes remote:github.com keys including subdir suffixes", () => {
++    expect(
++      projectGitHubRepoKey(
++        makeProject("remote:github.com/ViteJS/Vite#subdir:packages/vite", ["h1"]),
++      ),
++    ).toBe("github.com/vitejs/vite");
++    expect(projectGitHubRepoKey(makeProject("remote:gitlab.com/acme/app", ["h1"]))).toBeNull();
++    expect(projectGitHubRepoKey(makeProject("host:h1:project:local", ["h1"], null))).toBeNull();
++  });
++});
++
++describe("findMatchingProjectForGitHubRepo", () => {
++  it("prefers a matching project on the currently selected host and falls back to other hosts", () => {
++    const onOther = makeProject("remote:github.com/vitejs/vite#subdir:a", ["h2"]);
++    const onSelected = makeProject("remote:github.com/vitejs/vite#subdir:b", ["h1"]);
++    const onlyOther = makeProject("remote:github.com/nuxt/devtools", ["h2"]);
++    const map = new Map<string, HostProjectListItem>([
++      ["project:other", onOther],
++      ["project:selected", onSelected],
++      ["project:nuxt", onlyOther],
++    ]);
++
++    expect(
++      findMatchingProjectForGitHubRepo({
++        repoKey: "github.com/vitejs/vite",
++        projectByOptionId: map,
++        selectedServerId: "h1",
++      })?.optionId,
++    ).toBe("project:selected");
++
++    expect(
++      findMatchingProjectForGitHubRepo({
++        repoKey: "github.com/nuxt/devtools",
++        projectByOptionId: map,
++        selectedServerId: "h1",
++      })?.optionId,
++    ).toBe("project:nuxt");
++  });
++});
++
++describe("useAutoSelectProjectFromGitHubUrl", () => {
++  it("auto-selects a matching project on paste and does not fight a manual switch", () => {
++    const devbox = makeProject("remote:github.com/antfu/devbox", ["h1"]);
++    const vite = makeProject("remote:github.com/vitejs/vite", ["h2"]);
++    const projectByOptionId = new Map<string, HostProjectListItem>([
++      ["project:devbox", devbox],
++      ["project:vite", vite],
++    ]);
++    const text = createTextSource("");
++    const onSelectProjectOption = vi.fn();
++
++    const { rerender } = renderHook(
++      ({ selectedProject }: { selectedProject: HostProjectListItem | null }) =>
++        useAutoSelectProjectFromGitHubUrl({
++          textSource: text.source,
++          terminalText: null,
++          projectByOptionId,
++          selectedProject,
++          selectedServerId: "h1",
++          onSelectProjectOption,
++        }),
++      { initialProps: { selectedProject: devbox as HostProjectListItem | null } },
++    );
++
++    act(() => {
++      text.setText("Fix https://github.com/vitejs/vite/pull/42");
++    });
++    expect(onSelectProjectOption).toHaveBeenCalledTimes(1);
++    expect(onSelectProjectOption).toHaveBeenCalledWith("project:vite");
++
++    // User manually switches back to devbox and keeps typing while the same URL stays in the prompt.
++    rerender({ selectedProject: devbox });
++    act(() => {
++      text.setText("Fix https://github.com/vitejs/vite/pull/42 please");
++    });
++    expect(onSelectProjectOption).toHaveBeenCalledTimes(1);
++
++    // Removing the URL and pasting it again triggers auto-select once more.
++    act(() => {
++      text.setText("");
++      text.setText("https://github.com/vitejs/vite/issues/99");
++    });
++    expect(onSelectProjectOption).toHaveBeenCalledTimes(2);
++    expect(onSelectProjectOption).toHaveBeenLastCalledWith("project:vite");
++  });
++
++  it("ignores URLs already present in the initial draft on mount", () => {
++    const devbox = makeProject("remote:github.com/antfu/devbox", ["h1"]);
++    const vite = makeProject("remote:github.com/vitejs/vite", ["h1"]);
++    const projectByOptionId = new Map<string, HostProjectListItem>([
++      ["project:devbox", devbox],
++      ["project:vite", vite],
++    ]);
++    const text = createTextSource("Existing draft https://github.com/vitejs/vite/pull/42");
++    const onSelectProjectOption = vi.fn();
++
++    renderHook(() =>
++      useAutoSelectProjectFromGitHubUrl({
++        textSource: text.source,
++        terminalText: null,
++        projectByOptionId,
++        selectedProject: devbox,
++        selectedServerId: "h1",
++        onSelectProjectOption,
++      }),
++    );
++
++    expect(onSelectProjectOption).not.toHaveBeenCalled();
++  });
++
++  it("also detects GitHub URLs in terminal prompt mode", () => {
++    const devbox = makeProject("remote:github.com/antfu/devbox", ["h1"]);
++    const vite = makeProject("remote:github.com/vitejs/vite", ["h1"]);
++    const projectByOptionId = new Map<string, HostProjectListItem>([
++      ["project:devbox", devbox],
++      ["project:vite", vite],
++    ]);
++    const text = createTextSource("");
++    const onSelectProjectOption = vi.fn();
++
++    const { rerender } = renderHook(
++      ({ terminalText }: { terminalText: string | null }) =>
++        useAutoSelectProjectFromGitHubUrl({
++          textSource: text.source,
++          terminalText,
++          projectByOptionId,
++          selectedProject: devbox,
++          selectedServerId: "h1",
++          onSelectProjectOption,
++        }),
++      { initialProps: { terminalText: "" as string | null } },
++    );
++
++    rerender({ terminalText: "Review https://github.com/vitejs/vite/pull/42" });
++    expect(onSelectProjectOption).toHaveBeenCalledTimes(1);
++    expect(onSelectProjectOption).toHaveBeenCalledWith("project:vite");
++  });
++});
+diff --git a/packages/app/src/screens/new-workspace/project-url-detect.ts b/packages/app/src/screens/new-workspace/project-url-detect.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..639701e6a8f9d2bd40cf4207c02eda2924afaa16
+--- /dev/null
++++ b/packages/app/src/screens/new-workspace/project-url-detect.ts
+@@ -0,0 +1,179 @@
++import { useEffect, useRef } from "react";
++import {
++  isGitHubHost,
++  normalizeHost,
++  parseGitHubRemoteIdentity,
++} from "@getpaseo/protocol/git-remote";
++import type { HostProjectListItem } from "@/projects/host-projects";
++
++const WEB_URL_PATTERN = /https?:\/\/[^\s<>"'`)\]]+/giu;
++const TRAILING_SENTENCE_PUNCTUATION = /[.,;:!]+$/u;
++const NON_REPO_GITHUB_ROOTS = new Set([
++  "about",
++  "apps",
++  "codespaces",
++  "collections",
++  "copilot",
++  "enterprise",
++  "events",
++  "explore",
++  "features",
++  "gist",
++  "issues",
++  "join",
++  "login",
++  "marketplace",
++  "new",
++  "notifications",
++  "organizations",
++  "orgs",
++  "pricing",
++  "pulls",
++  "search",
++  "security",
++  "settings",
++  "signup",
++  "site",
++  "sponsors",
++  "topics",
++  "users",
++]);
++
++function normalizeGitHubWebHost(hostname: string): string {
++  const normalized = normalizeHost(hostname);
++  return normalized.startsWith("www.") ? normalized.slice(4) : normalized;
++}
++
++function parseGitHubRepoKeyFromUrl(raw: string): string | null {
++  let parsed: URL;
++  try {
++    parsed = new URL(raw.replace(TRAILING_SENTENCE_PUNCTUATION, ""));
++  } catch {
++    return null;
++  }
++  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
++  if (!isGitHubHost(normalizeGitHubWebHost(parsed.hostname))) return null;
++  let pathname: string;
++  try {
++    pathname = decodeURIComponent(parsed.pathname);
++  } catch {
++    return null;
++  }
++  const segments = pathname.split("/").filter(Boolean);
++  const owner = segments[0];
++  const rawRepo = segments[1];
++  if (!owner || !rawRepo) return null;
++  if (NON_REPO_GITHUB_ROOTS.has(owner.toLowerCase())) return null;
++  const repo = rawRepo.endsWith(".git") ? rawRepo.slice(0, -4) : rawRepo;
++  if (!repo || owner === "." || owner === ".." || repo === "." || repo === "..") return null;
++  return `github.com/${owner.toLowerCase()}/${repo.toLowerCase()}`;
++}
++
++/** Deduplicated `github.com/<owner>/<repo>` keys from any GitHub URLs in `text`, in order. */
++export function extractGitHubRepoKeys(text: string | null | undefined): string[] {
++  const body = text?.trim();
++  if (!body) return [];
++  const keys: string[] = [];
++  const seen = new Set<string>();
++  for (const match of body.matchAll(WEB_URL_PATTERN)) {
++    const key = parseGitHubRepoKeyFromUrl(match[0]);
++    if (!key || seen.has(key)) continue;
++    seen.add(key);
++    keys.push(key);
++  }
++  return keys;
++}
++
++/** Normalized `github.com/<owner>/<repo>` for a project whose key points at a GitHub remote. */
++export function projectGitHubRepoKey(
++  project: Pick<HostProjectListItem, "projectKey" | "viewKey">,
++): string | null {
++  const rawKey = project.projectKey ?? project.viewKey;
++  if (!rawKey.startsWith("remote:")) return null;
++  const withoutPrefix = rawKey.slice("remote:".length).split("#")[0] ?? "";
++  const slashIndex = withoutPrefix.indexOf("/");
++  if (slashIndex <= 0) return null;
++  const host = normalizeHost(withoutPrefix.slice(0, slashIndex));
++  if (!isGitHubHost(host)) return null;
++  const identity = parseGitHubRemoteIdentity(withoutPrefix.slice(slashIndex + 1));
++  if (!identity) return null;
++  return `github.com/${identity.owner.toLowerCase()}/${identity.name.toLowerCase()}`;
++}
++
++/**
++ * Finds the selectable project matching `repoKey`, preferring one already on `selectedServerId`.
++ */
++export function findMatchingProjectForGitHubRepo(input: {
++  repoKey: string;
++  projectByOptionId: ReadonlyMap<string, HostProjectListItem>;
++  selectedServerId: string;
++}): { optionId: string; project: HostProjectListItem } | null {
++  let fallback: { optionId: string; project: HostProjectListItem } | null = null;
++  for (const [optionId, project] of input.projectByOptionId) {
++    if (projectGitHubRepoKey(project) !== input.repoKey) continue;
++    if (project.hosts.some((host) => host.serverId === input.selectedServerId)) {
++      return { optionId, project };
++    }
++    if (!fallback) fallback = { optionId, project };
++  }
++  return fallback;
++}
++
++export interface ProjectUrlTextSource {
++  getSnapshot: () => string;
++  subscribe: (listener: () => void) => () => void;
++}
++
++/**
++ * Watches the New workspace composer text and auto-selects a matching project when a newly
++ * pasted/typed GitHub URL points at one of the known projects. Tracks seen repo keys so a later
++ * manual switch in the project dropdown is never overridden while the URL stays in the prompt.
++ */
++export function useAutoSelectProjectFromGitHubUrl(input: {
++  textSource: ProjectUrlTextSource;
++  terminalText: string | null;
++  projectByOptionId: ReadonlyMap<string, HostProjectListItem>;
++  selectedProject: HostProjectListItem | null;
++  selectedServerId: string;
++  onSelectProjectOption: (optionId: string) => void;
++}): void {
++  const latestRef = useRef(input);
++  latestRef.current = input;
++  const seenReposRef = useRef<Set<string> | null>(null);
++  if (seenReposRef.current === null) {
++    const initialText = input.terminalText ?? input.textSource.getSnapshot();
++    seenReposRef.current = new Set(extractGitHubRepoKeys(initialText));
++  }
++
++  const processText = (text: string): void => {
++    const current = latestRef.current;
++    const repos = extractGitHubRepoKeys(text);
++    const seen = seenReposRef.current ?? new Set<string>();
++    const newlyAdded = repos.filter((repoKey) => !seen.has(repoKey));
++    seenReposRef.current = new Set(repos);
++    for (const repoKey of newlyAdded) {
++      const match = findMatchingProjectForGitHubRepo({
++        repoKey,
++        projectByOptionId: current.projectByOptionId,
++        selectedServerId: current.selectedServerId,
++      });
++      if (!match) continue;
++      if (match.project.viewKey !== current.selectedProject?.viewKey) {
++        current.onSelectProjectOption(match.optionId);
++      }
++      break;
++    }
++  };
++
++  useEffect(() => {
++    if (input.terminalText !== null) return;
++    return input.textSource.subscribe(() => {
++      processText(latestRef.current.textSource.getSnapshot());
++    });
++  }, [input.terminalText, input.textSource]);
++
++  useEffect(() => {
++    if (input.terminalText === null) return;
++    processText(input.terminalText);
++  }, [input.terminalText]);
++}
