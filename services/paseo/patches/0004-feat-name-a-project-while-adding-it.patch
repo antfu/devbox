@@ -17,204 +17,409 @@ the clone name step on hosts that advertise the flag.
 
 Fork-Change: F-6
 ---
- .../app/e2e/browser/add-project-flow.spec.ts  |  34 ++++
- .../browser/add-project-github.real.spec.ts   |   6 +
- .../browser/empty-project-persists.spec.ts    |   3 +
- .../app/e2e/browser/projects-settings.spec.ts |   2 +
- .../e2e/support/helpers/add-project-flow.ts   |   9 +-
- .../app/src/add-project-flow/model.test.ts    |   1 +
- packages/app/src/add-project-flow/model.ts    |  32 +++-
- .../src/add-project-flow/project-name.test.ts | 166 ++++++++++++++++++
- .../app/src/add-project-flow/project-name.ts  |  60 +++++++
- .../app/src/components/add-project-flow.tsx   | 154 ++++++++++++----
- packages/app/src/hooks/open-project.ts        |   2 +
- .../app/src/hooks/use-open-project.test.ts    |  27 +++
- packages/app/src/hooks/use-open-project.ts    |  19 +-
- packages/client/src/daemon-client.test.ts     |  52 ++++++
- packages/client/src/daemon-client.ts          |   8 +-
- .../messages.project-command-center.test.ts   |   1 +
- packages/protocol/src/messages.ts             |   4 +
- .../protocol/src/messages.workspaces.test.ts  |  34 ++++
- .../server/project-clone-directory.test.ts    |  31 ++++
- .../src/server/project-clone-directory.ts     |  18 ++
- packages/server/src/server/session.ts         |   9 +-
- .../server/src/server/websocket-server.ts     |   2 +
- 22 files changed, 630 insertions(+), 44 deletions(-)
+ .../app/src/add-project-flow/clone-tab.tsx    | 69 +++++++++++++--
+ .../app/src/add-project-flow/existing-tab.tsx | 66 +++++++++++---
+ packages/app/src/add-project-flow/index.tsx   |  9 ++
+ .../app/src/add-project-flow/model.test.ts    |  3 +-
+ packages/app/src/add-project-flow/model.ts    | 25 +++++-
+ .../src/add-project-flow/project-name.test.ts | 86 +++++++++++++++++++
+ .../app/src/add-project-flow/project-name.ts  | 48 +++++++++++
+ .../use-add-project-actions.ts                | 64 +++++++++-----
+ .../add-project-flow/use-add-project-hosts.ts |  4 +
+ packages/app/src/hooks/open-project.ts        |  2 +
+ .../app/src/hooks/use-open-project.test.ts    | 27 ++++++
+ packages/app/src/hooks/use-open-project.ts    | 19 ++--
+ packages/client/src/daemon-client-core.ts     |  8 +-
+ packages/client/src/daemon-client.test.ts     | 52 +++++++++++
+ .../messages.project-command-center.test.ts   |  1 +
+ packages/protocol/src/messages.ts             |  4 +
+ .../protocol/src/messages.workspaces.test.ts  | 34 ++++++++
+ .../server/project-clone-directory.test.ts    | 31 +++++++
+ .../src/server/project-clone-directory.ts     | 18 ++++
+ packages/server/src/server/session.ts         |  9 +-
+ .../server/src/server/websocket-server.ts     |  2 +
+ 21 files changed, 526 insertions(+), 55 deletions(-)
  create mode 100644 packages/app/src/add-project-flow/project-name.test.ts
  create mode 100644 packages/app/src/add-project-flow/project-name.ts
  create mode 100644 packages/server/src/server/project-clone-directory.test.ts
  create mode 100644 packages/server/src/server/project-clone-directory.ts
 
-diff --git a/packages/app/e2e/browser/add-project-flow.spec.ts b/packages/app/e2e/browser/add-project-flow.spec.ts
-index bce5adcaafb6e0c5532876805d46d013557e1e3d..e5db0abf27fbd4133ce72ffd023ccfcaa98a8895 100644
---- a/packages/app/e2e/browser/add-project-flow.spec.ts
-+++ b/packages/app/e2e/browser/add-project-flow.spec.ts
-@@ -11,6 +11,7 @@ import {
-   addProjectFlowInput,
-   addProjectFlowMethod,
-   chooseAddProjectMethod,
-+  confirmAddProjectName,
-   expectAddProjectPage,
-   expectNewWorkspaceForAddedProject,
-   expectAddProjectResultVisible,
-@@ -305,6 +306,7 @@ test.describe("Add Project command-center flow", () => {
-       timeout: 30_000,
-     });
-     await page.keyboard.press("Enter");
-+    await confirmAddProjectName(page);
+diff --git a/packages/app/src/add-project-flow/clone-tab.tsx b/packages/app/src/add-project-flow/clone-tab.tsx
+index 03563dfbcaa801aab57ca3a6b63ccf2ba7ce860d..4bb3fb1e09953fce3f201927cdf9851176cf96f0 100644
+--- a/packages/app/src/add-project-flow/clone-tab.tsx
++++ b/packages/app/src/add-project-flow/clone-tab.tsx
+@@ -1,6 +1,7 @@
+ import { useMemo } from "react";
+-import { View } from "react-native";
++import { Text, View } from "react-native";
+ import { StyleSheet, withUnistyles } from "react-native-unistyles";
++import { Tag } from "lucide-react-native";
+ import { GitHubIcon } from "@/components/icons/github-icon";
+ import { FormTextInput } from "@/components/ui/form-field";
+ import { isWeb } from "@/constants/platform";
+@@ -15,14 +16,17 @@ import {
+   joinDirectoryPath,
+   MANUAL_CHOICE_PREFIX,
+ } from "./options";
++import { chooseProjectName } from "./project-name";
+ import { ResultList, type ResultRow } from "./result-list";
+ import { RESULTS_TEST_ID } from "./result-list-id";
+ import { useGithubRepositorySearch } from "./searches";
+ import { resolveActiveIndex, type AddProjectTabView } from "./tab-view";
  
-     const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
-     projectPickerFixture.rememberProjectId(projectId);
-@@ -317,6 +319,36 @@ test.describe("Add Project command-center flow", () => {
-     await expectProjectHasNoWorkspaces(projectId);
-   });
+ const ThemedGitHubIcon = withUnistyles(GitHubIcon);
++const ThemedTag = withUnistyles(Tag);
+ const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+ const githubIcon = <ThemedGitHubIcon size={ICON_SIZE.md} uniProps={mutedColor} />;
++const nameIcon = <ThemedTag size={ICON_SIZE.md} uniProps={mutedColor} />;
  
-+  test("names an existing folder while adding it", async ({ page, projectPickerFixture }) => {
-+    const projectName = `named-${randomUUID().slice(0, 8)}`;
-+    await gotoAppShell(page);
-+    await openAddProjectFlow(page);
-+    await chooseAddProjectMethod(page, "directory-search");
-+    await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
-+    await expect(addProjectFlow(page)).toContainText(projectPickerFixture.projectName, {
-+      timeout: 30_000,
-+    });
-+    await page.keyboard.press("Enter");
-+
-+    await expectAddProjectPage(page, "project-name");
-+    await expect(addProjectFlowInput(page)).toHaveValue(projectPickerFixture.projectName);
-+    await addProjectFlowBack(page).click();
-+    await expectAddProjectPage(page, "directory-search");
-+    await page.keyboard.press("Enter");
-+    await expectAddProjectPage(page, "project-name");
-+    await addProjectFlowInput(page).fill(projectName);
-+    await page.keyboard.press("Enter");
-+
-+    const projectId = await expectOpenedProject(page, projectName);
-+    projectPickerFixture.rememberProjectId(projectId);
-+    await expectNewWorkspaceForAddedProject(page, {
-+      serverId: getServerId(),
-+      projectId,
-+      projectName,
-+      projectPath: projectPickerFixture.projectPath,
-+    });
-+  });
-+
-   test("keyboard navigation keeps the selected row inside the visible results", async ({
-     page,
-   }) => {
-@@ -357,6 +389,7 @@ test.describe("Add Project command-center flow", () => {
-       await navigateAddProjectResults(page, "ArrowDown", 12);
-       await expectAddProjectResultVisible(page, rowPath(11));
-       await page.keyboard.press("Enter");
-+      await confirmAddProjectName(page);
-       projectId = await expectOpenedProject(page, "scroll-probe-11");
-       await expectNewWorkspaceForAddedProject(page, {
-         serverId: getServerId(),
-@@ -465,6 +498,7 @@ test.describe("Compact Add project context", () => {
-     await addProjectFlowInput(page).fill(projectPickerFixture.fuzzyQuery);
-     await expect(addProjectFlow(page)).toContainText(projectPickerFixture.projectName);
-     await page.keyboard.press("Enter");
-+    await confirmAddProjectName(page);
-     const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
-     projectPickerFixture.rememberProjectId(projectId);
-     await expectNewWorkspaceForAddedProject(page, {
-diff --git a/packages/app/e2e/browser/add-project-github.real.spec.ts b/packages/app/e2e/browser/add-project-github.real.spec.ts
-index 4285f05e7c91a10a1c00c1df9e5de8d20bd0ee42..5548f78ba26f59217f4c86fc378bf3d94a616c73 100644
---- a/packages/app/e2e/browser/add-project-github.real.spec.ts
-+++ b/packages/app/e2e/browser/add-project-github.real.spec.ts
-@@ -64,6 +64,12 @@ test.describe("Add Project GitHub flow", () => {
- 
-       await mkdir(checkoutPath);
-       await page.keyboard.press("Enter");
-+      await expectAddProjectPage(page, "project-name");
-+      await expect(addProjectFlowInput(page)).toHaveValue(repository.name);
-+      await expect(page.getByTestId("add-project-flow-path-preview")).toContainText(
-+        repository.name,
-+      );
-+      await page.keyboard.press("Enter");
-       await expect(page.getByTestId("add-project-flow-error")).toHaveText(
-         `Checkout path already exists: ${checkoutPath}`,
-       );
-diff --git a/packages/app/e2e/browser/empty-project-persists.spec.ts b/packages/app/e2e/browser/empty-project-persists.spec.ts
-index ef8b174554c9ba937913749b9e3434748528c759..a21371839fe7623221ddc1b20db7a95078f24f6a 100644
---- a/packages/app/e2e/browser/empty-project-persists.spec.ts
-+++ b/packages/app/e2e/browser/empty-project-persists.spec.ts
-@@ -5,6 +5,7 @@ import { gotoAppShell } from "../support/helpers/app";
- import {
-   addProjectFlowInput,
-   chooseAddProjectMethod,
-+  confirmAddProjectName,
-   openAddProjectFlow,
- } from "../support/helpers/add-project-flow";
- import { expectOpenedProject } from "../support/helpers/project-picker-ui";
-@@ -58,6 +59,7 @@ async function addProjectFromPicker(page: Page, projectPath: string): Promise<st
-   const input = addProjectFlowInput(page);
-   await input.fill(projectPath);
-   await page.keyboard.press("Enter");
-+  await confirmAddProjectName(page);
- 
-   const projectRow = page
-     .locator('[data-testid^="sidebar-project-row-"]')
-@@ -93,6 +95,7 @@ test.describe("Project picker search", () => {
-     const suggestion = page.getByText(projectPickerFixture.projectName, { exact: false }).first();
-     await expect(suggestion).toBeVisible({ timeout: 30_000 });
-     await suggestion.click();
-+    await confirmAddProjectName(page);
- 
-     const projectId = await expectOpenedProject(page, projectPickerFixture.projectName);
-     projectPickerFixture.rememberProjectId(projectId);
-diff --git a/packages/app/e2e/browser/projects-settings.spec.ts b/packages/app/e2e/browser/projects-settings.spec.ts
-index 0732ec67320d9dee505378e2e15b4beee14b44dd..787b8175d8fd0f71b15766c47a7e8f03d7c4f95a 100644
---- a/packages/app/e2e/browser/projects-settings.spec.ts
-+++ b/packages/app/e2e/browser/projects-settings.spec.ts
-@@ -49,6 +49,7 @@ import { openCompactSettings } from "../support/helpers/settings";
- import {
-   addProjectFlowInput,
-   chooseAddProjectMethod,
-+  confirmAddProjectName,
-   openAddProjectFlow,
- } from "../support/helpers/add-project-flow";
- import { createTempGitRepo } from "../support/helpers/workspace";
-@@ -172,6 +173,7 @@ async function addProjectFromSidebar(page: Page, projectPath: string): Promise<s
-   const input = addProjectFlowInput(page);
-   await input.fill(projectPath);
-   await page.keyboard.press("Enter");
-+  await confirmAddProjectName(page);
- 
-   const projectRow = page
-     .locator('[data-testid^="sidebar-project-row-"]')
-diff --git a/packages/app/e2e/support/helpers/add-project-flow.ts b/packages/app/e2e/support/helpers/add-project-flow.ts
-index 1190bf0676e9d91d7e42b34841e7cd4704cf2d5d..5fd39ffc7c18ab1e1d256229b3aa8bf66529d854 100644
---- a/packages/app/e2e/support/helpers/add-project-flow.ts
-+++ b/packages/app/e2e/support/helpers/add-project-flow.ts
-@@ -7,7 +7,8 @@ export type AddProjectFlowPage =
-   | "github-search"
-   | "github-location"
-   | "new-directory-parent"
--  | "new-directory-name";
-+  | "new-directory-name"
-+  | "project-name";
- 
- export type AddProjectMethod = "directory-search" | "browse" | "github" | "new-directory";
- 
-@@ -70,6 +71,12 @@ export async function chooseAddProjectMethod(page: Page, method: AddProjectMetho
-   }
+ /**
+  * The project the query names comes first: the search result that matches it exactly, or else
+@@ -54,6 +58,9 @@ function cloneEmptyText(host: AddProjectHost, query: string): string {
+ export interface CloneTabView extends AddProjectTabView {
+   location: string;
+   destination: string;
++  canName: boolean;
++  defaultName: string | null;
++  nameError: string | null;
  }
  
-+export async function confirmAddProjectName(page: Page): Promise<void> {
-+  await expectAddProjectPage(page, "project-name");
-+  await expect(addProjectFlowInput(page)).toBeFocused();
-+  await page.keyboard.press("Enter");
-+}
+ const CLONE_UNAVAILABLE = "Update the host to clone projects";
+@@ -65,8 +72,9 @@ export function useCloneTab(input: {
+   actions: AddProjectActions;
+ }): CloneTabView {
+   const { state, host, defaultLocation, actions } = input;
+-  const { query } = state.clone;
++  const { query, name } = state.clone;
+   const canClone = host?.canCloneGithubRepositories === true;
++  const canName = canClone && host?.canNameClonedRepositories === true;
+   const search = useGithubRepositorySearch({
+     hostId: state.hostId,
+     query,
+@@ -97,9 +105,14 @@ export function useCloneTab(input: {
+   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.clone.selectedId);
+   const repository = choices[activeIndex] ?? null;
+   const location = state.clone.location ?? defaultLocation;
+-  const destination = repository
+-    ? joinDirectoryPath(location, checkoutName(repository.nameWithOwner))
+-    : location;
++  const defaultName = repository ? checkoutName(repository.nameWithOwner) : null;
++  const nameChoice = canName
++    ? chooseProjectName({ kind: "clone", name, defaultName: defaultName ?? "" })
++    : ({ kind: "default" } as const);
++  const customDirectoryName = nameChoice.kind === "custom" ? nameChoice.name : null;
++  const nameError = nameChoice.kind === "invalid" ? nameChoice.error : null;
++  const previewName = customDirectoryName ?? defaultName;
++  const destination = previewName ? joinDirectoryPath(location, previewName) : location;
+ 
+   return useMemo<CloneTabView>(() => {
+     const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
+@@ -115,18 +128,28 @@ export function useCloneTab(input: {
+       unavailable,
+       location,
+       destination,
++      canName,
++      defaultName,
++      nameError,
+       primary: {
+         label: "Clone project",
+-        submit: repository ? () => actions.clone(repository, location) : null,
++        submit:
++          repository && !nameError
++            ? () => actions.clone(repository, location, customDirectoryName)
++            : null,
+       },
+     };
+   }, [
+     actions,
+     activeIndex,
+     canClone,
++    canName,
++    customDirectoryName,
++    defaultName,
+     destination,
+     host,
+     location,
++    nameError,
+     query,
+     repository,
+     rows,
+@@ -138,22 +161,26 @@ export function useCloneTab(input: {
+ export function CloneTab({
+   view,
+   query,
++  name,
+   hostId,
+   recommendedPaths,
+   disabled,
+   autoFocus,
+   onQueryChange,
++  onNameChange,
+   onSelectRow,
+   onLocationChange,
+ }: {
+   view: CloneTabView;
+   query: string;
++  name: string;
+   hostId: string | null;
+   recommendedPaths: string[];
+   disabled: boolean;
+   /** Focus the field on mount; only with a hardware keyboard, so touch keeps the list in view. */
+   autoFocus: boolean;
+   onQueryChange: (query: string) => void;
++  onNameChange: (name: string) => void;
+   onSelectRow: (index: number) => void;
+   onLocationChange: (location: string) => void;
+ }) {
+@@ -182,6 +209,29 @@ export function CloneTab({
+         disabled={disabled}
+         testID={RESULTS_TEST_ID}
+       />
++      {view.canName ? (
++        <View style={styles.nameField}>
++          <FormTextInput
++            initialValue={name}
++            onChangeText={onNameChange}
++            onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
++            leading={nameIcon}
++            placeholder={view.defaultName ? `Folder name (${view.defaultName})` : "Folder name"}
++            accessibilityLabel="Folder name"
++            autoCapitalize="none"
++            autoCorrect={false}
++            returnKeyType="go"
++            editable={editable}
++            invalid={Boolean(view.nameError)}
++            testID="add-project-flow-project-name"
++          />
++          {view.nameError ? (
++            <Text style={styles.nameError} numberOfLines={1} testID="add-project-flow-name-error">
++              {view.nameError}
++            </Text>
++          ) : null}
++        </View>
++      ) : null}
+       <LocationField
+         hostId={hostId}
+         location={view.location}
+@@ -201,4 +251,11 @@ const styles = StyleSheet.create((theme) => ({
+     minHeight: 0,
+     gap: theme.spacing[3],
+   },
++  nameField: {
++    gap: theme.spacing[1],
++  },
++  nameError: {
++    color: theme.colors.statusDanger,
++    fontSize: theme.fontSize.sm,
++  },
+ }));
+diff --git a/packages/app/src/add-project-flow/existing-tab.tsx b/packages/app/src/add-project-flow/existing-tab.tsx
+index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81e8621e21 100644
+--- a/packages/app/src/add-project-flow/existing-tab.tsx
++++ b/packages/app/src/add-project-flow/existing-tab.tsx
+@@ -1,7 +1,7 @@
+-import { useMemo } from "react";
++import { useCallback, useMemo } from "react";
+ import { View } from "react-native";
+ import { StyleSheet, withUnistyles } from "react-native-unistyles";
+-import { Folder, FolderOpen, Search } from "lucide-react-native";
++import { Folder, FolderOpen, Search, Tag } from "lucide-react-native";
+ import { buildProjectPickerOptions } from "@/components/project-picker-options";
+ import { Button } from "@/components/ui/button";
+ import { FormTextInput } from "@/components/ui/form-field";
+@@ -11,23 +11,31 @@ import { shortenPath } from "@/utils/shorten-path";
+ import type { AddProjectActions } from "./use-add-project-actions";
+ import type { AddProjectFlowState, AddProjectHost } from "./model";
+ import { pathBaseName } from "./options";
++import { chooseProjectName } from "./project-name";
+ import { ResultList, type ResultRow } from "./result-list";
+ import { RESULTS_TEST_ID } from "./result-list-id";
+ import { useDirectorySearch } from "./searches";
+ import { resolveActiveIndex, type AddProjectTabView } from "./tab-view";
+ 
+ const ThemedSearch = withUnistyles(Search);
++const ThemedTag = withUnistyles(Tag);
+ const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+ const searchIcon = <ThemedSearch size={ICON_SIZE.md} uniProps={mutedColor} />;
++const nameIcon = <ThemedTag size={ICON_SIZE.md} uniProps={mutedColor} />;
 +
- export async function expectNewWorkspaceForAddedProject(
-   page: Page,
-   input: {
++export interface ExistingTabView extends AddProjectTabView {
++  defaultName: string | null;
++  customName: string | null;
++}
+ 
+ export function useExistingTab(input: {
+   state: AddProjectFlowState;
+   host: AddProjectHost | null;
+   recommendedPaths: string[];
+   actions: AddProjectActions;
+-}): AddProjectTabView {
++}): ExistingTabView {
+   const { state, host, recommendedPaths, actions } = input;
+-  const { query } = state.existing;
++  const { query, name } = state.existing;
+   const canAddProject = host?.canAddProject === true;
+   const search = useDirectorySearch({
+     hostId: state.hostId,
+@@ -63,8 +71,15 @@ export function useExistingTab(input: {
+     search.pending && state.existing.selectedId === null && paths[0]?.kind !== "path";
+   const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.existing.selectedId);
+   const activePath = paths[activeIndex]?.path ?? null;
++  const defaultName = activePath ? pathBaseName(activePath) : null;
++  const nameChoice = chooseProjectName({
++    kind: "directory",
++    name,
++    defaultName: defaultName ?? "",
++  });
++  const customName = nameChoice.kind === "custom" ? nameChoice.name : null;
+ 
+-  return useMemo<AddProjectTabView>(() => {
++  return useMemo<ExistingTabView>(() => {
+     const unavailable = canAddProject ? null : "Update the host to add projects";
+     let notice: AddProjectTabView["notice"] = null;
+     if (unavailable) notice = { kind: "empty", text: unavailable };
+@@ -76,35 +91,53 @@ export function useExistingTab(input: {
+       activeIndex,
+       notice,
+       unavailable,
++      defaultName,
++      customName,
+       primary: {
+         label: "Open project",
+-        submit: activePath ? () => actions.openFolder(activePath) : null,
++        submit: activePath ? () => actions.openFolder(activePath, customName) : null,
+       },
+     };
+-  }, [actions, activeIndex, activePath, canAddProject, query, rows, search.error, search.pending]);
++  }, [
++    actions,
++    activeIndex,
++    activePath,
++    canAddProject,
++    customName,
++    defaultName,
++    query,
++    rows,
++    search.error,
++    search.pending,
++  ]);
+ }
+ 
+ export function ExistingTab({
+   view,
+   query,
++  name,
+   canBrowse,
+   disabled,
+   autoFocus,
+   onQueryChange,
++  onNameChange,
+   onSelectRow,
+   onBrowse,
+ }: {
+-  view: AddProjectTabView;
++  view: ExistingTabView;
+   query: string;
++  name: string;
+   canBrowse: boolean;
+   disabled: boolean;
+   /** Focus the field on mount; only with a hardware keyboard, so touch keeps the list in view. */
+   autoFocus: boolean;
+   onQueryChange: (query: string) => void;
++  onNameChange: (name: string) => void;
+   onSelectRow: (index: number) => void;
+-  onBrowse: () => void;
++  onBrowse: (projectName?: string | null) => void;
+ }) {
+   const editable = !disabled && !view.unavailable;
++  const handleBrowse = useCallback(() => onBrowse(view.customName), [onBrowse, view.customName]);
+   return (
+     <View style={styles.body}>
+       <View style={styles.searchRow}>
+@@ -128,7 +161,7 @@ export function ExistingTab({
+           <Button
+             variant="secondary"
+             leftIcon={FolderOpen}
+-            onPress={onBrowse}
++            onPress={handleBrowse}
+             disabled={!editable}
+             testID="add-project-flow-browse"
+           >
+@@ -144,6 +177,19 @@ export function ExistingTab({
+         disabled={disabled}
+         testID={RESULTS_TEST_ID}
+       />
++      <FormTextInput
++        initialValue={name}
++        onChangeText={onNameChange}
++        onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
++        leading={nameIcon}
++        placeholder={view.defaultName ? `Project name (${view.defaultName})` : "Project name"}
++        accessibilityLabel="Project name"
++        autoCapitalize="none"
++        autoCorrect={false}
++        returnKeyType="go"
++        editable={editable}
++        testID="add-project-flow-project-name"
++      />
+     </View>
+   );
+ }
+diff --git a/packages/app/src/add-project-flow/index.tsx b/packages/app/src/add-project-flow/index.tsx
+index cb83b12722717a424e822bcabe9dd20fd241ffaf..106979c2df8fa19757d8765e32ae7b574ed490f9 100644
+--- a/packages/app/src/add-project-flow/index.tsx
++++ b/packages/app/src/add-project-flow/index.tsx
+@@ -37,6 +37,7 @@ import {
+   selectAddProjectRow,
+   selectAddProjectTab,
+   setAddProjectLocation,
++  setAddProjectName,
+   setAddProjectQuery,
+   setNewFolderName,
+   type AddProjectTab,
+@@ -174,6 +175,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+     (name: string) => setState((current) => setNewFolderName(current, name)),
+     [],
+   );
++  const changeProjectName = useCallback(
++    (name: string) => setState((current) => setAddProjectName(current, name)),
++    [],
++  );
+ 
+   // The key handler reads the latest view without re-registering the overlay on every keystroke.
+   const viewRef = useRef(view);
+@@ -268,10 +273,12 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+       <ExistingTab
+         view={existing}
+         query={state.existing.query}
++        name={state.existing.name}
+         canBrowse={host.canBrowse && !offline}
+         disabled={submitting}
+         autoFocus={keyboardPresent}
+         onQueryChange={changeQuery}
++        onNameChange={changeProjectName}
+         onSelectRow={selectRow}
+         onBrowse={actions.browse}
+       />
+@@ -281,11 +288,13 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+       <CloneTab
+         view={clone}
+         query={state.clone.query}
++        name={state.clone.name}
+         hostId={state.hostId}
+         recommendedPaths={recommendedPaths}
+         disabled={submitting}
+         autoFocus={keyboardPresent}
+         onQueryChange={changeQuery}
++        onNameChange={changeProjectName}
+         onSelectRow={selectRow}
+         onLocationChange={changeLocation}
+       />
 diff --git a/packages/app/src/add-project-flow/model.test.ts b/packages/app/src/add-project-flow/model.test.ts
-index 63014a3663d027ae78660edd000bca2777c04ffa..f710e38813fba0bbad46df0da5e4b561448a2156 100644
+index 7689a609cd60401190905f65939e3024a029d6d4..14dceb6beb5f47c41c7bb4ee47b68cade5eb0257 100644
 --- a/packages/app/src/add-project-flow/model.test.ts
 +++ b/packages/app/src/add-project-flow/model.test.ts
-@@ -28,6 +28,7 @@ const HOST: AddProjectHost = {
+@@ -32,6 +32,7 @@ const HOST: AddProjectHost = {
    canAddProject: true,
    canBrowse: true,
    canCloneGithubRepositories: true,
@@ -222,11 +427,20 @@ index 63014a3663d027ae78660edd000bca2777c04ffa..f710e38813fba0bbad46df0da5e4b561
    canSearchGithubRepositories: true,
    canCreateDirectory: true,
  };
+@@ -78,7 +79,7 @@ describe("Add Project flow", () => {
+     state = selectAddProjectHost(state, "host-2");
+ 
+     expect(state.hostId).toBe("host-2");
+-    expect(state.existing).toEqual({ query: "paseo", selectedId: null });
++    expect(state.existing).toEqual({ query: "paseo", selectedId: null, name: "" });
+     expect(state.newFolder).toEqual({ name: "acme-api", location: null });
+   });
+ 
 diff --git a/packages/app/src/add-project-flow/model.ts b/packages/app/src/add-project-flow/model.ts
-index 0de21d1520e04ecaafd993f2597f72cd13defd16..ca4b2650e1252a7890c604196ac665c84419e6b3 100644
+index c7e28da7896d277ab6e96f8cc943dea643d53f20..840d04bc906eb2c4a9db0f9de20b292c5599ac7d 100644
 --- a/packages/app/src/add-project-flow/model.ts
 +++ b/packages/app/src/add-project-flow/model.ts
-@@ -4,6 +4,7 @@ export interface AddProjectHost {
+@@ -5,6 +5,7 @@ export interface AddProjectHost {
    canAddProject: boolean;
    canBrowse: boolean;
    canCloneGithubRepositories: boolean;
@@ -234,95 +448,76 @@ index 0de21d1520e04ecaafd993f2597f72cd13defd16..ca4b2650e1252a7890c604196ac665c8
    canSearchGithubRepositories: boolean;
    canCreateDirectory: boolean;
  }
-@@ -17,6 +18,11 @@ export interface GithubRepositoryChoice {
-   updatedAt: string | null;
+@@ -31,8 +32,13 @@ interface ListDraft {
+   selectedId: string | null;
  }
  
-+/** What the name step names: a clone's folder, or the display name of an existing folder. */
-+export type ProjectNameTarget =
-+  | { kind: "clone"; repository: GithubRepositoryChoice; parentPath: string }
-+  | { kind: "directory"; path: string };
-+
- interface PageState {
-   activeIndex: number;
-   error: string | null;
-@@ -46,7 +52,15 @@ export type AddProjectPage =
-       activeIndex: number;
-       error: string | null;
-       isSubmitting: boolean;
--    };
-+    }
-+  | ({
-+      kind: "project-name";
-+      hostId: string;
-+      target: ProjectNameTarget;
-+      name: string;
-+      defaultName: string;
-+      isSubmitting: boolean;
-+    } & PageState);
- 
- export interface AddProjectFlowState {
-   hosts: AddProjectHost[];
-@@ -205,13 +219,27 @@ export function openNewDirectoryNamePage(
-   });
- }
- 
-+export function openProjectNamePage(
-+  state: AddProjectFlowState,
-+  input: { hostId: string; target: ProjectNameTarget; defaultName: string },
-+): AddProjectFlowState {
-+  return pushAddProjectPage(state, {
-+    kind: "project-name",
-+    ...input,
-+    name: input.defaultName,
-+    activeIndex: 0,
-+    error: null,
-+    isSubmitting: false,
-+  });
++interface ExistingDraft extends ListDraft {
++  name: string;
 +}
 +
- export function setAddProjectPageInput(
-   state: AddProjectFlowState,
-   value: string,
- ): AddProjectFlowState {
-   const page = currentAddProjectPage(state);
-   const updated = updateCurrentAddProjectPage(state, (current) => {
--    if (current.kind === "new-directory-name") {
-+    if (current.kind === "new-directory-name" || current.kind === "project-name") {
-       return { ...current, name: value, activeIndex: 0, error: null };
-     }
-     if (current.kind === "method") return current;
+ /** `location: null` means the default parent directory for the current host. */
+ interface CloneDraft extends ListDraft {
++  name: string;
+   location: string | null;
+ }
+ 
+@@ -50,7 +56,7 @@ export interface AddProjectFlowState {
+   hosts: AddProjectHost[];
+   hostId: string | null;
+   tab: AddProjectTab;
+-  existing: ListDraft;
++  existing: ExistingDraft;
+   clone: CloneDraft;
+   newFolder: NewFolderDraft;
+   submission: AddProjectSubmission;
+@@ -76,8 +82,8 @@ export function openAddProjectFlow(input: OpenAddProjectFlowInput): AddProjectFl
+     hosts: input.hosts,
+     hostId: pickHostId(input.hosts, input.preferredHostId),
+     tab: "existing",
+-    existing: { query: "", selectedId: null },
+-    clone: { query: "", selectedId: null, location: null },
++    existing: { query: "", selectedId: null, name: "" },
++    clone: { query: "", selectedId: null, name: "", location: null },
+     newFolder: { name: "", location: null },
+     submission: IDLE,
+   };
+@@ -146,7 +152,7 @@ export function selectAddProjectTab(
+ /** Sets the search text of the current list tab. */
+ export function setAddProjectQuery(state: AddProjectFlowState, query: string): AddProjectFlowState {
+   if (state.tab === "existing") {
+-    return { ...state, existing: { query, selectedId: null }, submission: IDLE };
++    return { ...state, existing: { ...state.existing, query, selectedId: null }, submission: IDLE };
+   }
+   if (state.tab === "clone") {
+     return { ...state, clone: { ...state.clone, query, selectedId: null }, submission: IDLE };
+@@ -154,6 +160,17 @@ export function setAddProjectQuery(state: AddProjectFlowState, query: string): A
+   return state;
+ }
+ 
++/** Sets the optional project or folder name of the current tab. */
++export function setAddProjectName(state: AddProjectFlowState, name: string): AddProjectFlowState {
++  if (state.tab === "existing") {
++    return { ...state, existing: { ...state.existing, name }, submission: IDLE };
++  }
++  if (state.tab === "clone") {
++    return { ...state, clone: { ...state.clone, name }, submission: IDLE };
++  }
++  return state;
++}
++
+ export function setNewFolderName(state: AddProjectFlowState, name: string): AddProjectFlowState {
+   return { ...state, newFolder: { ...state.newFolder, name }, submission: IDLE };
+ }
 diff --git a/packages/app/src/add-project-flow/project-name.test.ts b/packages/app/src/add-project-flow/project-name.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..eca059918903ebd3b56342b99b842678f18364f6
+index 0000000000000000000000000000000000000000..ff63ee2d338b4848a643283dd7a25a7d1d1e5fd6
 --- /dev/null
 +++ b/packages/app/src/add-project-flow/project-name.test.ts
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,86 @@
 +import { describe, expect, it } from "vitest";
 +import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
-+import {
-+  backAddProjectPage,
-+  currentAddProjectPage,
-+  openAddProjectFlow,
-+  openGithubLocationPage,
-+  openProjectNamePage,
-+  setAddProjectPageInput,
-+  type AddProjectHost,
-+  type GithubRepositoryChoice,
-+  type ProjectNameTarget,
-+} from "./model";
-+import { applyProjectDisplayName, chooseProjectName, projectNamePreview } from "./project-name";
-+
-+const REPOSITORY: GithubRepositoryChoice = {
-+  id: "manual:https:vitejs/devtools",
-+  nameWithOwner: "vitejs/devtools",
-+  cloneUrl: "vitejs/devtools",
-+  cloneProtocol: "https",
-+  description: null,
-+  updatedAt: null,
-+};
-+const CLONE: ProjectNameTarget = { kind: "clone", repository: REPOSITORY, parentPath: "~/dev" };
-+const DIRECTORY: ProjectNameTarget = { kind: "directory", path: "~/dev/devtools" };
++import { applyProjectDisplayName, chooseProjectName } from "./project-name";
 +
 +const PROJECT: WorkspaceProjectDescriptorPayload = {
 +  projectId: "project-1",
@@ -330,17 +525,6 @@ index 0000000000000000000000000000000000000000..eca059918903ebd3b56342b99b842678
 +  projectCustomName: null,
 +  projectRootPath: "/home/me/dev/devtools",
 +  projectKind: "git",
-+};
-+
-+const HOST: AddProjectHost = {
-+  serverId: "host-1",
-+  label: "Local",
-+  canAddProject: true,
-+  canBrowse: true,
-+  canCloneGithubRepositories: true,
-+  canNameClonedRepositories: true,
-+  canSearchGithubRepositories: true,
-+  canCreateDirectory: true,
 +};
 +
 +function createRenameClient() {
@@ -354,82 +538,35 @@ index 0000000000000000000000000000000000000000..eca059918903ebd3b56342b99b842678
 +  };
 +}
 +
-+describe("project name page", () => {
-+  it("opens prefilled with the default name, edits it, and goes back to the destination", () => {
-+    let state = openAddProjectFlow({ hosts: [HOST] });
-+    state = openGithubLocationPage(state, HOST.serverId, REPOSITORY);
-+    state = openProjectNamePage(state, {
-+      hostId: HOST.serverId,
-+      target: CLONE,
-+      defaultName: "devtools",
-+    });
-+
-+    expect(currentAddProjectPage(state)).toEqual({
-+      kind: "project-name",
-+      hostId: "host-1",
-+      target: CLONE,
-+      name: "devtools",
-+      defaultName: "devtools",
-+      activeIndex: 0,
-+      error: null,
-+      isSubmitting: false,
-+    });
-+
-+    state = setAddProjectPageInput(state, "vite-devtools");
-+    expect(currentAddProjectPage(state)).toMatchObject({ name: "vite-devtools" });
-+
-+    state = backAddProjectPage(state) ?? state;
-+    expect(currentAddProjectPage(state).kind).toBe("github-location");
-+  });
-+});
-+
 +describe("chooseProjectName", () => {
 +  it("keeps the default when the name is empty or unchanged", () => {
-+    expect(chooseProjectName({ target: CLONE, name: "  ", defaultName: "devtools" })).toEqual({
++    expect(chooseProjectName({ kind: "clone", name: "  ", defaultName: "devtools" })).toEqual({
 +      kind: "default",
 +    });
 +    expect(
-+      chooseProjectName({ target: CLONE, name: " devtools ", defaultName: "devtools" }),
++      chooseProjectName({ kind: "clone", name: " devtools ", defaultName: "devtools" }),
 +    ).toEqual({ kind: "default" });
 +  });
 +
 +  it("uses a trimmed custom name", () => {
 +    expect(
-+      chooseProjectName({ target: CLONE, name: " vite-devtools ", defaultName: "devtools" }),
++      chooseProjectName({ kind: "clone", name: " vite-devtools ", defaultName: "devtools" }),
 +    ).toEqual({ kind: "custom", name: "vite-devtools" });
 +  });
 +
-+  it.each(["vite/devtools", "vite\\devtools", ".", ".."])(
++  it.each(["vite/devtools", "vite\\devtools", ".", "..", "C:devtools"])(
 +    "rejects %j as a clone folder name",
 +    (name) => {
-+      expect(chooseProjectName({ target: CLONE, name, defaultName: "devtools" })).toEqual({
-+        kind: "invalid",
-+        error: "Enter a single folder name",
-+      });
++      expect(chooseProjectName({ kind: "clone", name, defaultName: "devtools" }).kind).toBe(
++        "invalid",
++      );
 +    },
 +  );
 +
 +  it("accepts any text as a display name for an existing folder", () => {
 +    expect(
-+      chooseProjectName({ target: DIRECTORY, name: "Vite / DevTools", defaultName: "devtools" }),
++      chooseProjectName({ kind: "directory", name: "Vite / DevTools", defaultName: "devtools" }),
 +    ).toEqual({ kind: "custom", name: "Vite / DevTools" });
-+  });
-+});
-+
-+describe("projectNamePreview", () => {
-+  it("shows the clone destination with the chosen folder name", () => {
-+    expect(
-+      projectNamePreview({ target: CLONE, name: "vite-devtools", defaultName: "devtools" }),
-+    ).toBe("~/dev/vite-devtools");
-+    expect(projectNamePreview({ target: CLONE, name: "", defaultName: "devtools" })).toBe(
-+      "~/dev/devtools",
-+    );
-+  });
-+
-+  it("shows the folder being added", () => {
-+    expect(projectNamePreview({ target: DIRECTORY, name: "Vite", defaultName: "devtools" })).toBe(
-+      "~/dev/devtools",
-+    );
 +  });
 +});
 +
@@ -466,20 +603,13 @@ index 0000000000000000000000000000000000000000..eca059918903ebd3b56342b99b842678
 +});
 diff --git a/packages/app/src/add-project-flow/project-name.ts b/packages/app/src/add-project-flow/project-name.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d1ab008b2cb344682dcdac04873ebedafa939f1
+index 0000000000000000000000000000000000000000..16173bad34a03743493cc74b12e894a6dd57170d
 --- /dev/null
 +++ b/packages/app/src/add-project-flow/project-name.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,48 @@
 +import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 +import type { WorkspaceProjectDescriptorPayload } from "@getpaseo/protocol/messages";
-+import type { ProjectNameTarget } from "./model";
-+import { joinDirectoryPath } from "./options";
-+
-+export interface ProjectNameInput {
-+  target: ProjectNameTarget;
-+  name: string;
-+  defaultName: string;
-+}
++import { validateNewFolderName } from "./options";
 +
 +export interface ApplyProjectDisplayNameInput {
 +  client: Pick<DaemonClient, "renameProject">;
@@ -493,27 +623,22 @@ index 0000000000000000000000000000000000000000..3d1ab008b2cb344682dcdac04873ebed
 +  | { kind: "invalid"; error: string };
 +
 +/**
-+ * An empty name or the prefilled one keeps the default, so the request stays
-+ * what it was before the step existed. Clone names become a folder and must be
-+ * one path segment; display names are free text.
++ * An empty name or the default keeps the default, so requests stay unchanged when the user leaves
++ * Name blank. Clone names become a folder and must pass folder validation; display names are free
++ * text.
 + */
-+export function chooseProjectName(input: ProjectNameInput): ProjectNameChoice {
++export function chooseProjectName(input: {
++  kind: "clone" | "directory";
++  name: string;
++  defaultName: string;
++}): ProjectNameChoice {
 +  const name = input.name.trim();
 +  if (!name || name === input.defaultName) return { kind: "default" };
-+  if (input.target.kind === "clone" && !isSinglePathSegment(name)) {
-+    return { kind: "invalid", error: "Enter a single folder name" };
++  if (input.kind === "clone") {
++    const error = validateNewFolderName(name);
++    if (error) return { kind: "invalid", error };
 +  }
 +  return { kind: "custom", name };
-+}
-+
-+export function projectNamePreview(input: ProjectNameInput): string {
-+  if (input.target.kind === "directory") return input.target.path;
-+  const name = input.name.trim() || input.defaultName;
-+  return joinDirectoryPath(input.target.parentPath, name);
-+}
-+
-+function isSinglePathSegment(name: string): boolean {
-+  return name !== "." && name !== ".." && !/[\\/]/u.test(name) && !name.includes("\0");
 +}
 +
 +/** Gives an added folder its chosen display name, unless it already has it. */
@@ -530,78 +655,121 @@ index 0000000000000000000000000000000000000000..3d1ab008b2cb344682dcdac04873ebed
 +    projectCustomName: customName,
 +  };
 +}
-diff --git a/packages/app/src/components/add-project-flow.tsx b/packages/app/src/components/add-project-flow.tsx
-index 038e026c760de2265c10d6d9d7f266262d273745..36f3cb00c035da71ebd34f9c50fd2ff6ae7abb49 100644
---- a/packages/app/src/components/add-project-flow.tsx
-+++ b/packages/app/src/components/add-project-flow.tsx
-@@ -44,6 +44,7 @@ import {
-   openGithubSearchPage,
-   openNewDirectoryNamePage,
-   openNewDirectoryParentPage,
-+  openProjectNamePage,
-   setAddProjectActiveIndex,
-   setAddProjectPageInput,
-   setNewDirectoryName,
-@@ -53,6 +54,11 @@ import {
-   type AddProjectPage,
+diff --git a/packages/app/src/add-project-flow/use-add-project-actions.ts b/packages/app/src/add-project-flow/use-add-project-actions.ts
+index d3fd574e606f9d8ee40c139d4b0711c18c0d6851..225d87ac30c1630af16fb59588928a9c59e694f5 100644
+--- a/packages/app/src/add-project-flow/use-add-project-actions.ts
++++ b/packages/app/src/add-project-flow/use-add-project-actions.ts
+@@ -15,6 +15,7 @@ import {
+   type AddProjectFlowState,
    type GithubRepositoryChoice,
- } from "@/add-project-flow/model";
-+import {
-+  applyProjectDisplayName,
-+  chooseProjectName,
-+  projectNamePreview,
-+} from "@/add-project-flow/project-name";
- import {
-   buildAddProjectMethods,
-   addProjectMethodEmptyText,
-@@ -109,6 +115,14 @@ interface FlowRowOption {
+ } from "./model";
++import { applyProjectDisplayName } from "./project-name";
  
- type GithubLocationPage = Extract<AddProjectPage, { kind: "github-location" }>;
- 
-+interface CloneRepositoryInput {
-+  hostId: string;
-+  repository: GithubRepositoryChoice;
-+  parentPath: string;
-+  directoryName: string | null;
-+  statusPage: "github-location" | "project-name";
-+}
-+
- interface FlowIconProps {
-   icon: ComponentType<{ size?: number; color?: string }>;
-   size?: number;
-@@ -171,6 +185,7 @@ function directoryOptionSubtitle(option: ProjectPickerOption, shortPath: string)
- 
- function progressText(page: AddProjectPage): string {
-   if (page.kind === "github-location") return "Cloning project...";
-+  if (page.kind === "project-name" && page.target.kind === "clone") return "Cloning project...";
-   if (page.kind === "new-directory-name") return "Creating directory...";
-   return "Adding project...";
- }
-@@ -218,6 +233,8 @@ function pageTitle(page: AddProjectPage): string {
-       return "Choose parent directory";
-     case "new-directory-name":
-       return "Name directory";
-+    case "project-name":
-+      return "Name project";
-   }
+ /** A failure found before any work starts, shown the same way as one the host reports. */
+ function rejectSubmission(state: AddProjectFlowState, message: string): AddProjectFlowState {
+@@ -22,9 +23,13 @@ function rejectSubmission(state: AddProjectFlowState, message: string): AddProje
  }
  
-@@ -236,11 +253,13 @@ function pagePlaceholder(page: AddProjectInputPage): string {
-       return "Search parent directories or enter a path...";
-     case "new-directory-name":
-       return "Directory name";
-+    case "project-name":
-+      return "Project name";
-   }
+ export interface AddProjectActions {
+-  openFolder: (path: string) => void;
+-  browse: () => void;
+-  clone: (repository: GithubRepositoryChoice, location: string) => void;
++  openFolder: (path: string, projectName?: string | null) => void;
++  browse: (projectName?: string | null) => void;
++  clone: (
++    repository: GithubRepositoryChoice,
++    location: string,
++    directoryName?: string | null,
++  ) => void;
+   /** Expects a name that passed `validateNewFolderName`; the New folder tab only offers those. */
+   createFolder: (name: string, location: string) => void;
  }
+@@ -96,13 +101,22 @@ export function useAddProjectActions(input: {
+   );
  
- function pageInput(page: AddProjectInputPage): string {
--  return page.kind === "new-directory-name" ? page.name : page.query;
-+  return "name" in page ? page.name : page.query;
- }
+   const openFolder = useCallback(
+-    (path: string) => {
++    (path: string, projectName?: string | null) => {
+       if (!hostId) return;
+       void run(
+         hostId,
+         async () => {
+           const result = await openProject(path);
+-          if (result.ok) return { ok: true, project: result.project };
++          if (result.ok) {
++            const project = client
++              ? await applyProjectDisplayName({
++                  client,
++                  project: result.project,
++                  name: projectName ?? null,
++                })
++              : result.project;
++            return { ok: true, project };
++          }
+           if (getOpenProjectFailureReason(result) === "directory_not_found") {
+             return { ok: false, error: "Folder not found" };
+           }
+@@ -111,33 +125,37 @@ export function useAddProjectActions(input: {
+         "Unable to add project",
+       );
+     },
+-    [hostId, openProject, run],
++    [client, hostId, openProject, run],
+   );
  
- function pathTestId(path: string): string {
-@@ -332,6 +351,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+   // The desktop folder dialog is modal to the window, so nothing else can start while it is open.
+-  const browse = useCallback(() => {
+-    if (!hostId || submissionRef.current) return;
+-    void (async () => {
+-      try {
+-        const path = await pickDirectory();
+-        if (path) openFolder(path);
+-      } catch {
+-        setState((state) => rejectSubmission(state, "Unable to browse for a folder"));
+-      }
+-    })();
+-  }, [hostId, openFolder, setState]);
++  const browse = useCallback(
++    (projectName?: string | null) => {
++      if (!hostId || submissionRef.current) return;
++      void (async () => {
++        try {
++          const path = await pickDirectory();
++          if (path) openFolder(path, projectName);
++        } catch {
++          setState((state) => rejectSubmission(state, "Unable to browse for a folder"));
++        }
++      })();
++    },
++    [hostId, openFolder, setState],
++  );
+ 
+   const clone = useCallback(
+-    (repository: GithubRepositoryChoice, location: string) => {
++    (repository: GithubRepositoryChoice, location: string, directoryName?: string | null) => {
+       if (!hostId) return;
+       void run(
+         hostId,
+         async () => {
+-          const result = await cloneGithubProject(
+-            repository.cloneUrl,
+-            location,
+-            repository.cloneProtocol,
+-          );
++          const result = await cloneGithubProject({
++            repo: repository.cloneUrl,
++            targetDirectory: location,
++            ...(repository.cloneProtocol ? { cloneProtocol: repository.cloneProtocol } : {}),
++            ...(directoryName ? { directoryName } : {}),
++          });
+           if (!result.ok) return { ok: false, error: result.error ?? "Unable to clone project" };
+           rememberLocation(hostId, location);
+           return { ok: true, project: result.project };
+diff --git a/packages/app/src/add-project-flow/use-add-project-hosts.ts b/packages/app/src/add-project-flow/use-add-project-hosts.ts
+index bb51e8e7e65c85cbf418984b14f812f0d5de4b26..2450ef2d79b358d1e7cf1ce9083dbfe095a7226d 100644
+--- a/packages/app/src/add-project-flow/use-add-project-hosts.ts
++++ b/packages/app/src/add-project-flow/use-add-project-hosts.ts
+@@ -16,6 +16,8 @@ export function useAddProjectHosts(): AddProjectHost[] {
    const stableProjectIdentityByHost = useHostFeatureMap(hostIds, "stableProjectIdentity");
    // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
    const githubCloneByHost = useHostFeatureMap(hostIds, "projectGithubClone");
@@ -610,285 +778,20 @@ index 038e026c760de2265c10d6d9d7f266262d273745..36f3cb00c035da71ebd34f9c50fd2ff6
    // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
    const githubSearchByHost = useHostFeatureMap(hostIds, "workspaceGithubRepositorySearch");
    // COMPAT(projectCreateDirectory): added in v0.1.108, remove gate after 2027-01-15.
-@@ -351,12 +372,14 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-             canAddProject,
-             canBrowse: canAddProject && getIsElectronRuntime() && localServerId === host.serverId,
-             canCloneGithubRepositories: githubCloneByHost.get(host.serverId) === true,
-+            canNameClonedRepositories: cloneDirectoryNameByHost.get(host.serverId) === true,
-             canSearchGithubRepositories: githubSearchByHost.get(host.serverId) === true,
-             canCreateDirectory: createDirectoryByHost.get(host.serverId) === true,
-           },
-         ];
-       }),
-     [
-+      cloneDirectoryNameByHost,
-       connectionStatuses,
-       createDirectoryByHost,
-       githubCloneByHost,
-@@ -395,7 +418,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-   const resultsRef = useRef<ScrollView>(null);
-   const submissionInFlightRef = useRef(false);
-   const browseInFlightRef = useRef(false);
--  const query = page.kind === "new-directory-name" || page.kind === "method" ? "" : page.query;
-+  const query = "query" in page ? page.query : "";
-   const pageInputValueRef = useRef(page.kind === "method" ? "" : pageInput(page));
-   pageInputValueRef.current = page.kind === "method" ? "" : pageInput(page);
-   const [debouncedQuery, setDebouncedQuery] = useState(query);
-@@ -479,27 +502,32 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-   );
- 
-   const openAddedProject = useCallback(
--    async (path: string, sourceKind: "directory-search" | "method") => {
--      if (!hostId || submissionInFlightRef.current) return;
-+    async (path: string, projectName: string | null) => {
-+      if (!hostId || !client || submissionInFlightRef.current) return;
-       submissionInFlightRef.current = true;
-       setState((current) =>
--        setPageStatus(current, sourceKind, { isSubmitting: true, error: null }),
-+        setPageStatus(current, "project-name", { isSubmitting: true, error: null }),
-       );
-       try {
-         const result = await openProject(path);
-         if (result.ok) {
--          openNewWorkspaceForProject(hostId, result.project);
-+          const project = await applyProjectDisplayName({
-+            client,
-+            project: result.project,
-+            name: projectName,
-+          });
-+          openNewWorkspaceForProject(hostId, project);
-           return;
-         }
-         const reason = getOpenProjectFailureReason(result);
-         const message =
-           reason === "directory_not_found" ? "Directory not found" : "Unable to add project";
-         setState((current) =>
--          setPageStatus(current, sourceKind, { isSubmitting: false, error: message }),
-+          setPageStatus(current, "project-name", { isSubmitting: false, error: message }),
-         );
-       } catch {
-         setState((current) =>
--          setPageStatus(current, sourceKind, {
-+          setPageStatus(current, "project-name", {
-             isSubmitting: false,
-             error: "Unable to add project",
-           }),
-@@ -508,7 +536,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-         submissionInFlightRef.current = false;
-       }
-     },
--    [hostId, openNewWorkspaceForProject, openProject],
-+    [client, hostId, openNewWorkspaceForProject, openProject],
-   );
- 
-   const browse = useCallback(async () => {
-@@ -516,7 +544,15 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     browseInFlightRef.current = true;
-     try {
-       const path = await pickDirectory();
--      if (path) await openAddedProject(path, "method");
-+      if (path) {
-+        setState((current) =>
-+          openProjectNamePage(current, {
-+            hostId,
-+            target: { kind: "directory", path },
-+            defaultName: pathBaseName(path),
-+          }),
-+        );
-+      }
-     } catch {
-       setState((current) =>
-         setPageStatus(current, "method", { error: "Unable to browse for a directory" }),
-@@ -524,7 +560,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     } finally {
-       browseInFlightRef.current = false;
-     }
--  }, [hostId, isLocalDaemon, openAddedProject]);
-+  }, [hostId, isLocalDaemon]);
- 
-   const selectMethod = useCallback(
-     (method: AddProjectMethodId) => {
-@@ -556,32 +592,34 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     [directoryPaths, query, recommendedPaths],
-   );
-   const cloneRepository = useCallback(
--    async (locationPage: GithubLocationPage, parentPath: string) => {
-+    async (input: CloneRepositoryInput) => {
-       if (submissionInFlightRef.current) return;
-       submissionInFlightRef.current = true;
-       setState((current) =>
--        setPageStatus(current, "github-location", { isSubmitting: true, error: null }),
-+        setPageStatus(current, input.statusPage, { isSubmitting: true, error: null }),
-       );
-       try {
--        const result = await cloneGithubProject(
--          locationPage.repository.cloneUrl,
--          parentPath,
--          locationPage.repository.cloneProtocol,
--        );
-+        const { cloneProtocol } = input.repository;
-+        const result = await cloneGithubProject({
-+          repo: input.repository.cloneUrl,
-+          targetDirectory: input.parentPath,
-+          ...(cloneProtocol ? { cloneProtocol } : {}),
-+          ...(input.directoryName ? { directoryName: input.directoryName } : {}),
-+        });
-         if (result.ok) {
--          lastCloneParentByHost.set(locationPage.hostId, parentPath);
--          openNewWorkspaceForProject(locationPage.hostId, result.project);
-+          lastCloneParentByHost.set(input.hostId, input.parentPath);
-+          openNewWorkspaceForProject(input.hostId, result.project);
-           return;
-         }
-         setState((current) =>
--          setPageStatus(current, "github-location", {
-+          setPageStatus(current, input.statusPage, {
-             isSubmitting: false,
-             error: result.error ?? "Unable to clone repository",
-           }),
-         );
-       } catch (error) {
-         setState((current) =>
--          setPageStatus(current, "github-location", {
-+          setPageStatus(current, input.statusPage, {
-             isSubmitting: false,
-             error: error instanceof Error ? error.message : "Unable to clone repository",
-           }),
-@@ -592,6 +630,49 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     },
-     [cloneGithubProject, openNewWorkspaceForProject],
-   );
-+  const selectCloneParent = useCallback(
-+    (locationPage: GithubLocationPage, parentPath: string) => {
-+      const { hostId: targetHostId, repository } = locationPage;
-+      if (host?.canNameClonedRepositories === true) {
-+        setState((current) =>
-+          openProjectNamePage(current, {
-+            hostId: targetHostId,
-+            target: { kind: "clone", repository, parentPath },
-+            defaultName: pathBaseName(repository.nameWithOwner),
-+          }),
-+        );
-+        return;
-+      }
-+      void cloneRepository({
-+        hostId: targetHostId,
-+        repository,
-+        parentPath,
-+        directoryName: null,
-+        statusPage: "github-location",
-+      });
-+    },
-+    [cloneRepository, host?.canNameClonedRepositories],
-+  );
-+  const submitProjectName = useCallback(async () => {
-+    if (page.kind !== "project-name") return;
-+    const choice = chooseProjectName(page);
-+    if (choice.kind === "invalid") {
-+      setState((current) => setPageStatus(current, "project-name", { error: choice.error }));
-+      return;
-+    }
-+    const name = choice.kind === "custom" ? choice.name : null;
-+    if (page.target.kind === "directory") {
-+      await openAddedProject(page.target.path, name);
-+      return;
-+    }
-+    await cloneRepository({
-+      hostId: page.hostId,
-+      repository: page.target.repository,
-+      parentPath: page.target.parentPath,
-+      directoryName: name,
-+      statusPage: "project-name",
-+    });
-+  }, [cloneRepository, openAddedProject, page]);
-   const rows = useMemo<FlowRowOption[]>(() => {
-     if (page.kind === "host") {
-       const choices = filterAddProjectHosts(state.hosts, page.query).map<FlowRowOption>(
-@@ -641,7 +722,14 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-           subtitle: directoryOptionSubtitle(option, shortPath),
-           icon: Folder,
-           testID: pathTestId(option.path),
--          select: () => void openAddedProject(option.path, "directory-search"),
-+          select: () =>
-+            setState((current) =>
-+              openProjectNamePage(current, {
-+                hostId: page.hostId,
-+                target: { kind: "directory", path: option.path },
-+                defaultName: pathBaseName(option.path),
-+              }),
-+            ),
-         };
-       });
-     }
-@@ -691,9 +779,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-         title: shortenPath(option.displayPath),
-         subtitle: option.secondaryText,
-         icon: HardDrive,
--        disabled: option.disabled,
-+        // An existing folder only blocks the clone when it cannot be renamed.
-+        disabled: option.disabled && host?.canNameClonedRepositories !== true,
-         testID: pathTestId(option.displayPath),
--        select: () => void cloneRepository(page, option.path),
-+        select: () => selectCloneParent(page, option.path),
-       }));
-     }
-     if (page.kind === "new-directory-parent") {
-@@ -709,16 +798,15 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     }
-     return [];
+@@ -34,11 +36,13 @@ export function useAddProjectHosts(): AddProjectHost[] {
+         canAddProject,
+         canBrowse: canAddProject && getIsElectronRuntime() && localServerId === host.serverId,
+         canCloneGithubRepositories: githubCloneByHost.get(host.serverId) === true,
++        canNameClonedRepositories: cloneDirectoryNameByHost.get(host.serverId) === true,
+         canSearchGithubRepositories: githubSearchByHost.get(host.serverId) === true,
+         canCreateDirectory: createDirectoryByHost.get(host.serverId) === true,
+       };
+     });
    }, [
--    cloneRepository,
-     directoryPaths,
-     githubQuery.data,
-     host,
-     addHost,
-     onClose,
--    openAddedProject,
-     page,
-     pathOptions,
-     recommendedPaths,
-+    selectCloneParent,
-     selectMethod,
-     state.hosts,
-   ]);
-@@ -783,9 +871,13 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-       void createDirectory();
-       return;
-     }
-+    if (page.kind === "project-name") {
-+      void submitProjectName();
-+      return;
-+    }
-     const option = rows[activeIndex];
-     if (option && !option.disabled) option.select();
--  }, [activeIndex, createDirectory, page.kind, rows]);
-+  }, [activeIndex, createDirectory, page.kind, rows, submitProjectName]);
- 
-   const handleKey = useCallback(
-     (key: string): boolean => {
-@@ -849,10 +941,11 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-     githubAvailable: currentGithubSearch?.available ?? null,
-     githubError: currentGithubSearch?.error ?? null,
-   });
--  const preview =
-+  const newDirectoryPreview =
-     page.kind === "new-directory-name" && page.name.trim()
-       ? joinDirectoryPath(page.parentPath, page.name.trim())
-       : null;
-+  const preview = page.kind === "project-name" ? projectNamePreview(page) : newDirectoryPreview;
- 
-   const modal = (
-     <Modal visible transparent animationType="fade" onRequestClose={isWeb ? undefined : handleBack}>
-@@ -947,7 +1040,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
-               !loading &&
-               !queryError &&
-               rows.length === 0 &&
--              page.kind !== "new-directory-name" ? (
-+              page.kind !== "new-directory-name" &&
-+              page.kind !== "project-name" ? (
-                 <Text style={styles.stateText} testID="add-project-flow-empty">
-                   {emptyText(page, host ?? null)}
-                 </Text>
++    cloneDirectoryNameByHost,
+     connectionStatuses,
+     createDirectoryByHost,
+     githubCloneByHost,
 diff --git a/packages/app/src/hooks/open-project.ts b/packages/app/src/hooks/open-project.ts
 index aae61c8b1dd95a25d5a478f30e3a2a79ebbfa765..ef68291344677090646901bc3ea2021ca5f749f5 100644
 --- a/packages/app/src/hooks/open-project.ts
@@ -995,11 +898,37 @@ index 18dc5064f3fbe64452edc37772f26de9b01d03c3..30d88a283364ffe5d049969f98a0348c
          isConnected,
          client,
          upsertProject,
+diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
+index efa5fe842c39c861e58686e5985a58178ed54774..0a1e910425653cc9d3fc026cc605025b9c3b46e2 100644
+--- a/packages/client/src/daemon-client-core.ts
++++ b/packages/client/src/daemon-client-core.ts
+@@ -3295,7 +3295,12 @@ export class DaemonClientCore {
+   }
+ 
+   async cloneGithubProject(
+-    input: { repo: string; targetDirectory: string; cloneProtocol?: ProjectGithubCloneProtocol },
++    input: {
++      repo: string;
++      targetDirectory: string;
++      cloneProtocol?: ProjectGithubCloneProtocol;
++      directoryName?: string;
++    },
+     requestId?: string,
+   ): Promise<ProjectGithubClonePayload> {
+     const message = {
+@@ -3303,6 +3308,7 @@ export class DaemonClientCore {
+       repo: input.repo,
+       targetDirectory: input.targetDirectory,
+       ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
++      ...(input.directoryName !== undefined ? { directoryName: input.directoryName } : {}),
+     } as const;
+     return this.sendNamespacedCorrelatedSessionRequest<"project.github.clone.response">({
+       requestId,
 diff --git a/packages/client/src/daemon-client.test.ts b/packages/client/src/daemon-client.test.ts
-index d242205974804d6623f5ff4600af6fb84538f54a..5502e939fd87d969c988be58ef25e95ffaad0c03 100644
+index 214cefb6f5e1a76c0b91282734c3cd0580cc7e1b..b0c68a4d029b04c2895ae148d39c4ff2c0f9cc85 100644
 --- a/packages/client/src/daemon-client.test.ts
 +++ b/packages/client/src/daemon-client.test.ts
-@@ -4907,6 +4907,58 @@ test("creates and registers a project directory through the dotted RPC", async (
+@@ -4961,6 +4961,58 @@ test("creates and registers a project directory through the dotted RPC", async (
    });
  });
  
@@ -1058,32 +987,6 @@ index d242205974804d6623f5ff4600af6fb84538f54a..5502e939fd87d969c988be58ef25e95f
  test("sends first-agent prompt context with workspace.create.request", async () => {
    const logger = createMockLogger();
    const mock = createMockTransport();
-diff --git a/packages/client/src/daemon-client.ts b/packages/client/src/daemon-client.ts
-index 91c888aee7be721414e8330817aab1cc0579fbe3..212957e9d6b4f372d478509c03c78804c5972a4a 100644
---- a/packages/client/src/daemon-client.ts
-+++ b/packages/client/src/daemon-client.ts
-@@ -3246,7 +3246,12 @@ export class DaemonClient {
-   }
- 
-   async cloneGithubProject(
--    input: { repo: string; targetDirectory: string; cloneProtocol?: ProjectGithubCloneProtocol },
-+    input: {
-+      repo: string;
-+      targetDirectory: string;
-+      cloneProtocol?: ProjectGithubCloneProtocol;
-+      directoryName?: string;
-+    },
-     requestId?: string,
-   ): Promise<ProjectGithubClonePayload> {
-     const message = {
-@@ -3254,6 +3259,7 @@ export class DaemonClient {
-       repo: input.repo,
-       targetDirectory: input.targetDirectory,
-       ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
-+      ...(input.directoryName !== undefined ? { directoryName: input.directoryName } : {}),
-     } as const;
-     return this.sendNamespacedCorrelatedSessionRequest<"project.github.clone.response">({
-       requestId,
 diff --git a/packages/protocol/src/messages.project-command-center.test.ts b/packages/protocol/src/messages.project-command-center.test.ts
 index e316b0421d93de2258de0dccb806c0907143f31e..43a92520a0f6277db7fdd7f54251b7b3eae67054 100644
 --- a/packages/protocol/src/messages.project-command-center.test.ts
@@ -1097,10 +1000,10 @@ index e316b0421d93de2258de0dccb806c0907143f31e..43a92520a0f6277db7fdd7f54251b7b3
    });
  
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 679774f660a16d3b0793d6fd7a9d0565811c07c9..2487650b1934af3c92d47288bc4ca3dadc505345 100644
+index 248bf10e509d289bb28be657fef58ea2f82bbf2e..0e64e046a1a9c77861c8200679ade8074ab94b1c 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -2978,6 +2978,8 @@ export const ProjectGithubCloneRequestSchema = z.object({
+@@ -3030,6 +3030,8 @@ export const ProjectGithubCloneRequestSchema = z.object({
    repo: z.string().trim().min(MIN_REPOSITORY_PATH_LENGTH),
    cloneProtocol: ProjectGithubCloneProtocolSchema.optional(),
    targetDirectory: z.string().trim().min(1),
@@ -1109,7 +1012,7 @@ index 679774f660a16d3b0793d6fd7a9d0565811c07c9..2487650b1934af3c92d47288bc4ca3da
    requestId: z.string(),
  });
  
-@@ -4148,6 +4150,8 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4249,6 +4251,8 @@ export const ServerInfoStatusPayloadSchema = z
          relayProtectedSecurity: z.boolean().optional(),
          // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
          projectGithubClone: z.boolean().optional(),
@@ -1225,10 +1128,10 @@ index 0000000000000000000000000000000000000000..adbcaca362b1d6f1eaeffc04f546a93f
 +  return name;
 +}
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index c6812e334dd4b9ab657b7ef0bae7fbb69aac2dff..f16a66dacbd4232e45c1d447462e0dd3a774f221 100644
+index 3a81902471bb0e626d36b4243e3d18cbe8c5f6ca..23e74a53fc062923977b8147b08175a422e0959c 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -326,6 +326,7 @@ import {
+@@ -328,6 +328,7 @@ import {
    createProjectDirectory,
    ProjectDirectoryRequestError,
  } from "./project-directory-service.js";
@@ -1236,7 +1139,7 @@ index c6812e334dd4b9ab657b7ef0bae7fbb69aac2dff..f16a66dacbd4232e45c1d447462e0dd3
  import { runGitCommand } from "../utils/run-git-command.js";
  import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
-@@ -7940,7 +7941,13 @@ export class Session {
+@@ -8306,7 +8307,13 @@ export class Session {
        });
        normalizedRepo = repo.displayName;
        const targetParent = resolve(expandTilde(request.targetDirectory.trim()));
@@ -1252,10 +1155,10 @@ index c6812e334dd4b9ab657b7ef0bae7fbb69aac2dff..f16a66dacbd4232e45c1d447462e0dd3
          throw new Error("Resolved checkout path must stay inside the target directory");
        }
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 252ea81f543373fbe244b400ff86adb5dde5e47c..9c469f1cddaf1d13a823c05769030d10441561b6 100644
+index 1e9e46ad3f2824b20843132cc2fb19eca72e24f0..e459ec95c6ecbf73f9958b2eea56b949db016c07 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2229,6 +2229,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2308,6 +2308,8 @@ export class VoiceAssistantWebSocketServer {
          hubRelationship: true,
          // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
          projectGithubClone: true,

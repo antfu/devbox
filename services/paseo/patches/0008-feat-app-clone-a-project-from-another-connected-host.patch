@@ -1,0 +1,1307 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Anthony Fu <github@antfu.me>
+Date: Tue, 10 Nov 2026 15:50:15 +0900
+Subject: [PATCH] feat(app): clone a project from another connected host
+
+Moving a project to another machine meant finding its remote URL on the
+first host and pasting it into "Clone from GitHub" on the second. With
+more than one host connected, Add project now offers "Clone from other
+host": it lists the git projects on the other connected hosts (minus the
+ones this host already has), and picking one continues with the usual
+clone steps, destination and name, using the project's remote. The remote
+comes from one of the project's workspaces, or else from its `remote:`
+project key.
+
+New workspace uses it too. A host without the selected project looked like
+any other host there, and picking it silently lost the project. Its row in
+the host picker now says "(project not exists)", and an online one has a
+Setup button, which opens Add project on that host at "Clone from other
+host", already searching for the project, so it can be cloned there in a
+few steps.
+
+Fork-Change: F-11
+---
+ packages/app/src/add-project-flow/index.tsx   | 184 ++++++++++-----
+ .../app/src/add-project-flow/model.test.ts    |  12 +
+ packages/app/src/add-project-flow/model.ts    |  35 ++-
+ .../other-host-projects.test.ts               | 103 +++++++++
+ .../add-project-flow/other-host-projects.ts   | 138 +++++++++++
+ .../src/add-project-flow/other-host-tab.tsx   | 218 ++++++++++++++++++
+ .../app/src/components/hosts/host-picker.tsx  |  62 ++++-
+ packages/app/src/i18n/resources/ar.ts         |   1 +
+ packages/app/src/i18n/resources/en.ts         |   4 +
+ packages/app/src/i18n/resources/es.ts         |   1 +
+ packages/app/src/i18n/resources/fr.ts         |   1 +
+ packages/app/src/i18n/resources/ja.ts         |   1 +
+ packages/app/src/i18n/resources/ko.ts         |   1 +
+ packages/app/src/i18n/resources/pt-BR.ts      |   1 +
+ packages/app/src/i18n/resources/ru.ts         |   1 +
+ packages/app/src/i18n/resources/zh-CN.ts      |   1 +
+ .../src/screens/new-workspace/form/index.tsx  |  31 ++-
+ .../app/src/stores/add-project-flow-store.ts  |  13 +-
+ 18 files changed, 745 insertions(+), 63 deletions(-)
+ create mode 100644 packages/app/src/add-project-flow/other-host-projects.test.ts
+ create mode 100644 packages/app/src/add-project-flow/other-host-projects.ts
+ create mode 100644 packages/app/src/add-project-flow/other-host-tab.tsx
+
+diff --git a/packages/app/src/add-project-flow/index.tsx b/packages/app/src/add-project-flow/index.tsx
+index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599b2a96436 100644
+--- a/packages/app/src/add-project-flow/index.tsx
++++ b/packages/app/src/add-project-flow/index.tsx
+@@ -1,7 +1,7 @@
+ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+ import { Text, View } from "react-native";
+ import { StyleSheet } from "react-native-unistyles";
+-import { Folder, FolderPlus, Plus } from "lucide-react-native";
++import { Folder, FolderPlus, Plus, Server } from "lucide-react-native";
+ import { AdaptiveModalSheet, type SheetKeyboard } from "@/components/adaptive-modal-sheet";
+ import { HostStatusDot } from "@/components/host-status-dot";
+ import { HostPicker } from "@/components/hosts/host-picker";
+@@ -44,6 +44,8 @@ import {
+ } from "./model";
+ import { NewFolderTab, useNewFolderTab } from "./new-folder-tab";
+ import { defaultProjectLocation } from "./options";
++import { hasOtherAddProjectHosts } from "./other-host-projects";
++import { OtherHostTab, useOtherHostTab } from "./other-host-tab";
+ import type { AddProjectTabView } from "./tab-view";
+ import { useAddProjectActions } from "./use-add-project-actions";
+ import { useAddProjectHosts } from "./use-add-project-hosts";
+@@ -78,6 +80,12 @@ const TABS: {
+     key: "3",
+     icon: ({ color, size }) => <FolderPlus color={color} size={size} />,
+   },
++  {
++    value: "other-host",
++    label: "Other host",
++    key: "4",
++    icon: ({ color, size }) => <Server color={color} size={size} />,
++  },
+ ];
+ 
+ /** `lockedTo` is the tab a running submission belongs to; the others are disabled until it ends. */
+@@ -85,9 +93,10 @@ function buildTabOptions(
+   isMac: boolean,
+   withIcons: boolean,
+   lockedTo: AddProjectTab | null,
++  includeOtherHost: boolean,
+ ): SegmentedControlOption<AddProjectTab>[] {
+   const os = isMac ? "mac" : "non-mac";
+-  return TABS.map(
++  return TABS.filter((tab) => tab.value !== "other-host" || includeOtherHost).map(
+     (tab): SegmentedControlOption<AddProjectTab> => ({
+       value: tab.value,
+       label: tab.label,
+@@ -117,6 +126,9 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+     openAddProjectFlow({
+       hosts: availableHosts,
+       ...(request.preferredHostId ? { preferredHostId: request.preferredHostId } : {}),
++      ...(request.cloneFromOtherHostQuery
++        ? { cloneFromOtherHostQuery: request.cloneFromOtherHostQuery }
++        : {}),
+     }),
+   );
+   useEffect(() => {
+@@ -144,6 +156,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+     useExistingTab({ state, host, recommendedPaths, actions }),
+   );
+   const clone = blockSubmitWhen(offline, useCloneTab({ state, host, defaultLocation, actions }));
++  const otherHost = blockSubmitWhen(
++    offline,
++    useOtherHostTab({ state, host, defaultLocation, actions }),
++  );
+   const newFolder = blockSubmitWhen(
+     offline,
+     useNewFolderTab({ state, host, defaultLocation, actions }),
+@@ -151,6 +167,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+   const views: Record<AddProjectTab, AddProjectTabView> = {
+     existing,
+     clone,
++    "other-host": otherHost,
+     "new-folder": newFolder,
+   };
+   const view = views[state.tab];
+@@ -180,11 +197,16 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+     [],
+   );
+ 
++  const includeOtherHost =
++    state.tab === "other-host" ||
++    (state.hostId !== null && hasOtherAddProjectHosts(state.hosts, state.hostId));
+   // The key handler reads the latest view without re-registering the overlay on every keystroke.
+   const viewRef = useRef(view);
+   viewRef.current = view;
+   const hasHostRef = useRef(host !== null);
+   hasHostRef.current = host !== null;
++  const includeOtherHostRef = useRef(includeOtherHost);
++  includeOtherHostRef.current = includeOtherHost;
+   /** Picks the row at `index` of the current tab's list, remembered by its id. */
+   const selectRow = useCallback((index: number) => {
+     const row = viewRef.current.rows[index];
+@@ -200,6 +222,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+         if (!command) return false;
+         const current = viewRef.current;
+         if (command.kind === "tab") {
++          if (command.tab === "other-host" && !includeOtherHostRef.current) return false;
+           selectTab(command.tab);
+           return true;
+         }
+@@ -220,8 +243,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+ 
+   const lockedTab = submitting ? state.tab : null;
+   const tabOptions = useMemo(
+-    () => buildTabOptions(isMac, !isCompact, lockedTab),
+-    [isCompact, isMac, lockedTab],
++    () => buildTabOptions(isMac, !isCompact, lockedTab, includeOtherHost),
++    [includeOtherHost, isCompact, isMac, lockedTab],
+   );
+   const selectableHosts = useMemo(() => selectableAddProjectHosts(state), [state]);
+   const header = useMemo(
+@@ -265,54 +288,28 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+     </>
+   ) : null;
+ 
+-  let body: ReactNode;
+-  if (!host) {
+-    body = <NoHosts onClose={onClose} />;
+-  } else if (state.tab === "existing") {
+-    body = (
+-      <ExistingTab
+-        view={existing}
+-        query={state.existing.query}
+-        name={state.existing.name}
+-        canBrowse={host.canBrowse && !offline}
+-        disabled={submitting}
+-        autoFocus={keyboardPresent}
+-        onQueryChange={changeQuery}
+-        onNameChange={changeProjectName}
+-        onSelectRow={selectRow}
+-        onBrowse={actions.browse}
+-      />
+-    );
+-  } else if (state.tab === "clone") {
+-    body = (
+-      <CloneTab
+-        view={clone}
+-        query={state.clone.query}
+-        name={state.clone.name}
+-        hostId={state.hostId}
+-        recommendedPaths={recommendedPaths}
+-        disabled={submitting}
+-        autoFocus={keyboardPresent}
+-        onQueryChange={changeQuery}
+-        onNameChange={changeProjectName}
+-        onSelectRow={selectRow}
+-        onLocationChange={changeLocation}
+-      />
+-    );
+-  } else {
+-    body = (
+-      <NewFolderTab
+-        view={newFolder}
+-        name={state.newFolder.name}
+-        hostId={state.hostId}
+-        recommendedPaths={recommendedPaths}
+-        disabled={submitting}
+-        autoFocus={keyboardPresent}
+-        onNameChange={changeName}
+-        onLocationChange={changeLocation}
+-      />
+-    );
+-  }
++  const body = host ? (
++    renderAddProjectTabBody({
++      state,
++      host,
++      offline,
++      submitting,
++      keyboardPresent,
++      recommendedPaths,
++      existing,
++      clone,
++      otherHost,
++      newFolder,
++      changeQuery,
++      changeName,
++      changeProjectName,
++      changeLocation,
++      selectRow,
++      onBrowse: actions.browse,
++    })
++  ) : (
++    <NoHosts onClose={onClose} />
++  );
+ 
+   return (
+     <AdaptiveModalSheet
+@@ -345,6 +342,89 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+   );
+ }
+ 
++function renderAddProjectTabBody(input: {
++  state: ReturnType<typeof openAddProjectFlow>;
++  host: NonNullable<ReturnType<typeof currentAddProjectHost>>;
++  offline: boolean;
++  submitting: boolean;
++  keyboardPresent: boolean;
++  recommendedPaths: string[];
++  existing: ReturnType<typeof useExistingTab>;
++  clone: ReturnType<typeof useCloneTab>;
++  otherHost: ReturnType<typeof useOtherHostTab>;
++  newFolder: ReturnType<typeof useNewFolderTab>;
++  changeQuery: (query: string) => void;
++  changeName: (name: string) => void;
++  changeProjectName: (name: string) => void;
++  changeLocation: (location: string) => void;
++  selectRow: (index: number) => void;
++  onBrowse: (projectName?: string | null) => void;
++}): ReactNode {
++  const { state, host, offline, submitting, keyboardPresent, recommendedPaths } = input;
++  if (state.tab === "existing") {
++    return (
++      <ExistingTab
++        view={input.existing}
++        query={state.existing.query}
++        name={state.existing.name}
++        canBrowse={host.canBrowse && !offline}
++        disabled={submitting}
++        autoFocus={keyboardPresent}
++        onQueryChange={input.changeQuery}
++        onNameChange={input.changeProjectName}
++        onSelectRow={input.selectRow}
++        onBrowse={input.onBrowse}
++      />
++    );
++  }
++  if (state.tab === "clone") {
++    return (
++      <CloneTab
++        view={input.clone}
++        query={state.clone.query}
++        name={state.clone.name}
++        hostId={state.hostId}
++        recommendedPaths={recommendedPaths}
++        disabled={submitting}
++        autoFocus={keyboardPresent}
++        onQueryChange={input.changeQuery}
++        onNameChange={input.changeProjectName}
++        onSelectRow={input.selectRow}
++        onLocationChange={input.changeLocation}
++      />
++    );
++  }
++  if (state.tab === "other-host") {
++    return (
++      <OtherHostTab
++        view={input.otherHost}
++        query={state.otherHost.query}
++        name={state.otherHost.name}
++        hostId={state.hostId}
++        recommendedPaths={recommendedPaths}
++        disabled={submitting}
++        autoFocus={keyboardPresent}
++        onQueryChange={input.changeQuery}
++        onNameChange={input.changeProjectName}
++        onSelectRow={input.selectRow}
++        onLocationChange={input.changeLocation}
++      />
++    );
++  }
++  return (
++    <NewFolderTab
++      view={input.newFolder}
++      name={state.newFolder.name}
++      hostId={state.hostId}
++      recommendedPaths={recommendedPaths}
++      disabled={submitting}
++      autoFocus={keyboardPresent}
++      onNameChange={input.changeName}
++      onLocationChange={input.changeLocation}
++    />
++  );
++}
++
+ function blockSubmitWhen<TabView extends AddProjectTabView>(
+   blocked: boolean,
+   view: TabView,
+diff --git a/packages/app/src/add-project-flow/model.test.ts b/packages/app/src/add-project-flow/model.test.ts
+index 14dceb6beb5f47c41c7bb4ee47b68cade5eb0257..aff76aa96a2a1b67e533a9341c59422944f1ee81 100644
+--- a/packages/app/src/add-project-flow/model.test.ts
++++ b/packages/app/src/add-project-flow/model.test.ts
+@@ -49,6 +49,18 @@ describe("Add Project flow", () => {
+     expect(state.hostId).toBe("host-2");
+   });
+ 
++  it("opens on the Other host tab with the query when requested", () => {
++    const state = openAddProjectFlow({
++      hosts: [HOST, REMOTE],
++      preferredHostId: "host-2",
++      cloneFromOtherHostQuery: "devtools",
++    });
++
++    expect(state.tab).toBe("other-host");
++    expect(state.hostId).toBe("host-2");
++    expect(state.otherHost.query).toBe("devtools");
++  });
++
+   it("falls back to the first host, and to no host when none is connected", () => {
+     expect(openAddProjectFlow({ hosts: [HOST, REMOTE] }).hostId).toBe("host-1");
+     expect(openAddProjectFlow({ hosts: [] }).hostId).toBeNull();
+diff --git a/packages/app/src/add-project-flow/model.ts b/packages/app/src/add-project-flow/model.ts
+index 840d04bc906eb2c4a9db0f9de20b292c5599ac7d..7d11d7a7dec8845f416c68b47ae98b0e9a5c3638 100644
+--- a/packages/app/src/add-project-flow/model.ts
++++ b/packages/app/src/add-project-flow/model.ts
+@@ -19,8 +19,8 @@ export interface GithubRepositoryChoice {
+   updatedAt: string | null;
+ }
+ 
+-/** The three ways to add a project, in the order the segmented control and Mod+1/2/3 walk them. */
+-export const ADD_PROJECT_TABS = ["existing", "clone", "new-folder"] as const;
++/** The ways to add a project, in the order the segmented control and Mod+1/2/3/4 walk them. */
++export const ADD_PROJECT_TABS = ["existing", "clone", "new-folder", "other-host"] as const;
+ export type AddProjectTab = (typeof ADD_PROJECT_TABS)[number];
+ 
+ interface ListDraft {
+@@ -58,6 +58,7 @@ export interface AddProjectFlowState {
+   tab: AddProjectTab;
+   existing: ExistingDraft;
+   clone: CloneDraft;
++  otherHost: CloneDraft;
+   newFolder: NewFolderDraft;
+   submission: AddProjectSubmission;
+ }
+@@ -65,6 +66,7 @@ export interface AddProjectFlowState {
+ export interface OpenAddProjectFlowInput {
+   hosts: AddProjectHost[];
+   preferredHostId?: string;
++  cloneFromOtherHostQuery?: string;
+ }
+ 
+ const IDLE: AddProjectSubmission = { status: "idle" };
+@@ -81,9 +83,15 @@ export function openAddProjectFlow(input: OpenAddProjectFlowInput): AddProjectFl
+   return {
+     hosts: input.hosts,
+     hostId: pickHostId(input.hosts, input.preferredHostId),
+-    tab: "existing",
++    tab: input.cloneFromOtherHostQuery ? "other-host" : "existing",
+     existing: { query: "", selectedId: null, name: "" },
+     clone: { query: "", selectedId: null, name: "", location: null },
++    otherHost: {
++      query: input.cloneFromOtherHostQuery ?? "",
++      selectedId: null,
++      name: "",
++      location: null,
++    },
+     newFolder: { name: "", location: null },
+     submission: IDLE,
+   };
+@@ -127,6 +135,7 @@ function withHost(state: AddProjectFlowState, hostId: string | null): AddProject
+     hostId,
+     existing: { ...state.existing, selectedId: null },
+     clone: { ...state.clone, selectedId: null, location: null },
++    otherHost: { ...state.otherHost, selectedId: null, location: null },
+     newFolder: { ...state.newFolder, location: null },
+     submission: IDLE,
+   };
+@@ -157,6 +166,13 @@ export function setAddProjectQuery(state: AddProjectFlowState, query: string): A
+   if (state.tab === "clone") {
+     return { ...state, clone: { ...state.clone, query, selectedId: null }, submission: IDLE };
+   }
++  if (state.tab === "other-host") {
++    return {
++      ...state,
++      otherHost: { ...state.otherHost, query, selectedId: null },
++      submission: IDLE,
++    };
++  }
+   return state;
+ }
+ 
+@@ -168,6 +184,9 @@ export function setAddProjectName(state: AddProjectFlowState, name: string): Add
+   if (state.tab === "clone") {
+     return { ...state, clone: { ...state.clone, name }, submission: IDLE };
+   }
++  if (state.tab === "other-host") {
++    return { ...state, otherHost: { ...state.otherHost, name }, submission: IDLE };
++  }
+   return state;
+ }
+ 
+@@ -183,6 +202,9 @@ export function setAddProjectLocation(
+   if (state.tab === "clone") {
+     return { ...state, clone: { ...state.clone, location }, submission: IDLE };
+   }
++  if (state.tab === "other-host") {
++    return { ...state, otherHost: { ...state.otherHost, location }, submission: IDLE };
++  }
+   if (state.tab === "new-folder") {
+     return { ...state, newFolder: { ...state.newFolder, location }, submission: IDLE };
+   }
+@@ -202,6 +224,9 @@ export function selectAddProjectRow(
+   if (state.tab === "clone") {
+     return { ...state, clone: { ...state.clone, selectedId }, submission: IDLE };
+   }
++  if (state.tab === "other-host") {
++    return { ...state, otherHost: { ...state.otherHost, selectedId }, submission: IDLE };
++  }
+   return state;
+ }
+ 
+@@ -245,7 +270,7 @@ export type AddProjectKeyCommand =
+   | { kind: "submit" };
+ 
+ /** Keys the sheet claims besides Escape. Digits only act with the platform's Mod key. */
+-export const ADD_PROJECT_KEYS = ["Enter", "ArrowUp", "ArrowDown", "1", "2", "3"] as const;
++export const ADD_PROJECT_KEYS = ["Enter", "ArrowUp", "ArrowDown", "1", "2", "3", "4"] as const;
+ 
+ export function resolveAddProjectKey(
+   input: AddProjectKeyInput,
+@@ -256,7 +281,7 @@ export function resolveAddProjectKey(
+     !input.altKey &&
+     !input.shiftKey;
+   const plain = !input.metaKey && !input.ctrlKey && !input.altKey && !input.shiftKey;
+-  const tabIndex = ["1", "2", "3"].indexOf(input.key);
++  const tabIndex = ["1", "2", "3", "4"].indexOf(input.key);
+   const tab = ADD_PROJECT_TABS[tabIndex];
+   if (tab && modOnly) return { kind: "tab", tab };
+   if (!plain) return null;
+diff --git a/packages/app/src/add-project-flow/other-host-projects.test.ts b/packages/app/src/add-project-flow/other-host-projects.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..55ec7567b52fe81924322d882b73b759d1d1bf94
+--- /dev/null
++++ b/packages/app/src/add-project-flow/other-host-projects.test.ts
+@@ -0,0 +1,103 @@
++import { describe, expect, it } from "vitest";
++import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
++import { buildOtherHostProjectChoices } from "./other-host-projects";
++
++function project(input: Partial<ProjectDescriptor> & { projectId: string }): ProjectDescriptor {
++  return {
++    projectKey: null,
++    projectDisplayName: input.projectId,
++    projectCustomName: null,
++    projectRootPath: `/repos/${input.projectId}`,
++    projectKind: "git",
++    ...input,
++  };
++}
++
++function workspace(projectId: string, remoteUrl: string | null): WorkspaceDescriptor {
++  return {
++    createdAt: null,
++    lastUserMessageAt: null,
++    id: `${projectId}-main`,
++    projectId,
++    projectDisplayName: projectId,
++    projectRootPath: `/repos/${projectId}`,
++    workspaceDirectory: `/repos/${projectId}`,
++    projectKind: "git",
++    workspaceKind: "local_checkout",
++    name: "main",
++    status: "done",
++    statusEnteredAt: null,
++    archivingAt: null,
++    diffStat: null,
++    scripts: [],
++    gitRuntime: { remoteUrl },
++  };
++}
++
++describe("buildOtherHostProjectChoices", () => {
++  it("lists the other hosts' git projects with their workspace remote", () => {
++    const choices = buildOtherHostProjectChoices({
++      targetHostId: "here",
++      query: "",
++      hosts: [
++        { serverId: "here", label: "Here", projects: [], workspaces: [] },
++        {
++          serverId: "there",
++          label: "There",
++          projects: [project({ projectId: "app" })],
++          workspaces: [workspace("app", "git@github.com:acme/app.git")],
++        },
++      ],
++    });
++    expect(choices).toHaveLength(1);
++    expect(choices[0]).toMatchObject({
++      serverId: "there",
++      projectName: "app",
++      hostLabel: "There",
++      remoteUrl: "git@github.com:acme/app.git",
++      repository: { cloneUrl: "git@github.com:acme/app.git" },
++    });
++  });
++
++  it("falls back to the remote project key and skips projects without a remote", () => {
++    const choices = buildOtherHostProjectChoices({
++      targetHostId: "here",
++      query: "",
++      hosts: [
++        {
++          serverId: "there",
++          label: "There",
++          projects: [
++            project({ projectId: "lib", projectKey: "remote:github.com/acme/lib#subdir:pkg" }),
++            project({ projectId: "scratch" }),
++            project({ projectId: "notes", projectKind: "directory" }),
++          ],
++          workspaces: [],
++        },
++      ],
++    });
++    expect(choices.map((choice) => choice.remoteUrl)).toEqual(["https://github.com/acme/lib.git"]);
++  });
++
++  it("leaves out projects the target host already has and filters by the query", () => {
++    const shared = project({ projectId: "app", projectKey: "remote:github.com/acme/app" });
++    const hosts = [
++      { serverId: "here", label: "Here", projects: [shared], workspaces: [] },
++      {
++        serverId: "there",
++        label: "There",
++        projects: [
++          shared,
++          project({ projectId: "site", projectKey: "remote:github.com/acme/site" }),
++        ],
++        workspaces: [],
++      },
++    ];
++    expect(
++      buildOtherHostProjectChoices({ targetHostId: "here", query: "", hosts }).map(
++        (choice) => choice.projectName,
++      ),
++    ).toEqual(["site"]);
++    expect(buildOtherHostProjectChoices({ targetHostId: "here", query: "zzz", hosts })).toEqual([]);
++  });
++});
+diff --git a/packages/app/src/add-project-flow/other-host-projects.ts b/packages/app/src/add-project-flow/other-host-projects.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..eb0dd92ef1cba2cba287ba304013cf7d841c2eed
+--- /dev/null
++++ b/packages/app/src/add-project-flow/other-host-projects.ts
+@@ -0,0 +1,138 @@
++import { useMemo } from "react";
++import { useStoreWithEqualityFn } from "zustand/traditional";
++import {
++  useSessionStore,
++  type ProjectDescriptor,
++  type WorkspaceDescriptor,
++} from "@/stores/session-store";
++import type { AddProjectHost, GithubRepositoryChoice } from "./model";
++import { buildManualGithubRepositoryChoices } from "./options";
++
++export interface OtherHostProjectChoice {
++  id: string;
++  serverId: string;
++  projectName: string;
++  hostLabel: string;
++  remoteUrl: string;
++  repository: GithubRepositoryChoice;
++}
++
++interface HostProjects {
++  serverId: string;
++  label: string;
++  projects: readonly ProjectDescriptor[];
++  workspaces: readonly WorkspaceDescriptor[];
++}
++
++/**
++ * The git projects on the other connected hosts, as clone choices for `targetHostId`. A project's
++ * remote comes from one of its workspaces, or else from its `remote:` project key. Projects with
++ * no remote, and projects the target host already has, are left out.
++ */
++export function buildOtherHostProjectChoices(input: {
++  targetHostId: string;
++  hosts: readonly HostProjects[];
++  query: string;
++}): OtherHostProjectChoice[] {
++  const targetKeys = new Set(
++    input.hosts
++      .find((host) => host.serverId === input.targetHostId)
++      ?.projects.map((project) => project.projectKey)
++      .filter((key): key is string => Boolean(key)) ?? [],
++  );
++  const query = input.query.trim().toLowerCase();
++  const seen = new Set<string>();
++  const choices: OtherHostProjectChoice[] = [];
++  for (const host of input.hosts) {
++    if (host.serverId === input.targetHostId) continue;
++    for (const project of host.projects) {
++      if (project.projectKind !== "git") continue;
++      if (project.projectKey && targetKeys.has(project.projectKey)) continue;
++      const remoteUrl = projectRemoteUrl(project, host.workspaces);
++      if (!remoteUrl || seen.has(remoteUrl)) continue;
++      const repository = buildManualGithubRepositoryChoices(remoteUrl)[0];
++      if (!repository) continue;
++      const projectName = project.projectCustomName ?? project.projectDisplayName;
++      if (
++        query &&
++        !projectName.toLowerCase().includes(query) &&
++        !remoteUrl.toLowerCase().includes(query) &&
++        !host.label.toLowerCase().includes(query)
++      ) {
++        continue;
++      }
++      seen.add(remoteUrl);
++      choices.push({
++        id: `${host.serverId}:${project.projectId}`,
++        serverId: host.serverId,
++        projectName,
++        hostLabel: host.label,
++        remoteUrl,
++        repository: {
++          ...repository,
++          id: `other-host:${host.serverId}:${project.projectId}`,
++          description: `${remoteUrl} on ${host.label}`,
++        },
++      });
++    }
++  }
++  return choices;
++}
++
++function projectRemoteUrl(
++  project: ProjectDescriptor,
++  workspaces: readonly WorkspaceDescriptor[],
++): string | null {
++  for (const workspace of workspaces) {
++    const remoteUrl = workspace.gitRuntime?.remoteUrl;
++    if (workspace.projectId === project.projectId && remoteUrl) return remoteUrl;
++  }
++  if (!project.projectKey?.startsWith("remote:")) return null;
++  const location = project.projectKey.slice("remote:".length).split("#")[0];
++  return location ? `https://${location}.git` : null;
++}
++
++/** `buildOtherHostProjectChoices` over the hosts the flow can see, from the session store. */
++export function useOtherHostProjectChoices(input: {
++  targetHostId: string | null;
++  hosts: readonly AddProjectHost[];
++  query: string;
++}): OtherHostProjectChoice[] {
++  const sessions = useStoreWithEqualityFn(
++    useSessionStore,
++    (state) =>
++      input.hosts.map((host) => {
++        const session = state.sessions[host.serverId];
++        return { projects: session?.projects ?? null, workspaces: session?.workspaces ?? null };
++      }),
++    (left, right) =>
++      left.length === right.length &&
++      left.every(
++        (entry, index) =>
++          entry.projects === right[index]?.projects &&
++          entry.workspaces === right[index]?.workspaces,
++      ),
++  );
++  return useMemo(() => {
++    if (!input.targetHostId) return [];
++    const hosts = input.hosts.map<HostProjects>((host, index) => ({
++      serverId: host.serverId,
++      label: host.label,
++      projects: [...(sessions[index]?.projects?.values() ?? [])],
++      workspaces: [...(sessions[index]?.workspaces?.values() ?? [])],
++    }));
++    return buildOtherHostProjectChoices({
++      targetHostId: input.targetHostId,
++      hosts,
++      query: input.query,
++    });
++  }, [input.hosts, input.query, input.targetHostId, sessions]);
++}
++
++/** Whether any other connected host could offer a project to clone onto `targetHostId`. */
++export function hasOtherAddProjectHosts(
++  hosts: readonly AddProjectHost[],
++  targetHostId: string,
++): boolean {
++  return hosts.some((host) => host.serverId !== targetHostId && host.online);
++}
+diff --git a/packages/app/src/add-project-flow/other-host-tab.tsx b/packages/app/src/add-project-flow/other-host-tab.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7693ed3f4c003df2d2b44f4e6da0226fb6c1039
+--- /dev/null
++++ b/packages/app/src/add-project-flow/other-host-tab.tsx
+@@ -0,0 +1,218 @@
++import { useMemo } from "react";
++import { Text, View } from "react-native";
++import { StyleSheet, withUnistyles } from "react-native-unistyles";
++import { Search, Server, Tag } from "lucide-react-native";
++import { FormTextInput } from "@/components/ui/form-field";
++import { isWeb } from "@/constants/platform";
++import type { Theme } from "@/styles/theme";
++import { ICON_SIZE } from "@/styles/theme";
++import type { AddProjectActions } from "./use-add-project-actions";
++import type { AddProjectFlowState, AddProjectHost } from "./model";
++import { LocationField } from "./location-field";
++import { checkoutName, joinDirectoryPath } from "./options";
++import { useOtherHostProjectChoices } from "./other-host-projects";
++import { chooseProjectName } from "./project-name";
++import { ResultList, type ResultRow } from "./result-list";
++import { RESULTS_TEST_ID } from "./result-list-id";
++import { resolveActiveIndex, type AddProjectTabView } from "./tab-view";
++
++const ThemedSearch = withUnistyles(Search);
++const ThemedTag = withUnistyles(Tag);
++const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
++const searchIcon = <ThemedSearch size={ICON_SIZE.md} uniProps={mutedColor} />;
++const nameIcon = <ThemedTag size={ICON_SIZE.md} uniProps={mutedColor} />;
++
++export interface OtherHostTabView extends AddProjectTabView {
++  location: string;
++  destination: string;
++  canName: boolean;
++  defaultName: string | null;
++  nameError: string | null;
++}
++
++const CLONE_UNAVAILABLE = "Update the host to clone projects";
++
++export function useOtherHostTab(input: {
++  state: AddProjectFlowState;
++  host: AddProjectHost | null;
++  defaultLocation: string;
++  actions: AddProjectActions;
++}): OtherHostTabView {
++  const { state, host, defaultLocation, actions } = input;
++  const { query, name } = state.otherHost;
++  const canClone = host?.canCloneGithubRepositories === true;
++  const canName = canClone && host?.canNameClonedRepositories === true;
++  const choices = useOtherHostProjectChoices({
++    targetHostId: canClone ? state.hostId : null,
++    hosts: state.hosts,
++    query,
++  });
++
++  const rows = useMemo<ResultRow[]>(
++    () =>
++      choices.map((choice) => ({
++        id: choice.id,
++        title: choice.projectName,
++        subtitle: `${choice.hostLabel} · ${choice.remoteUrl}`,
++        icon: Server,
++        testID: `add-project-flow-other-host-${choice.id}`,
++      })),
++    [choices],
++  );
++  const activeIndex = resolveActiveIndex(rows, state.otherHost.selectedId);
++  const selected = choices[activeIndex] ?? null;
++  const location = state.otherHost.location ?? defaultLocation;
++  const defaultName = selected ? checkoutName(selected.repository.nameWithOwner) : null;
++  const nameChoice = canName
++    ? chooseProjectName({ kind: "clone", name, defaultName: defaultName ?? "" })
++    : ({ kind: "default" } as const);
++  const customDirectoryName = nameChoice.kind === "custom" ? nameChoice.name : null;
++  const nameError = nameChoice.kind === "invalid" ? nameChoice.error : null;
++  const previewName = customDirectoryName ?? defaultName;
++  const destination = previewName ? joinDirectoryPath(location, previewName) : location;
++
++  return useMemo<OtherHostTabView>(() => {
++    const unavailable = host && canClone ? null : CLONE_UNAVAILABLE;
++    const notice: AddProjectTabView["notice"] = unavailable
++      ? { kind: "empty", text: CLONE_UNAVAILABLE }
++      : {
++          kind: "empty",
++          text: query.trim()
++            ? "No matching projects on other hosts"
++            : "No git projects to clone from other hosts",
++        };
++    return {
++      rows,
++      activeIndex,
++      notice,
++      unavailable,
++      location,
++      destination,
++      canName,
++      defaultName,
++      nameError,
++      primary: {
++        label: "Clone project",
++        submit:
++          selected && !nameError
++            ? () => actions.clone(selected.repository, location, customDirectoryName)
++            : null,
++      },
++    };
++  }, [
++    actions,
++    activeIndex,
++    canClone,
++    canName,
++    customDirectoryName,
++    defaultName,
++    destination,
++    host,
++    location,
++    nameError,
++    query,
++    rows,
++    selected,
++  ]);
++}
++
++export function OtherHostTab({
++  view,
++  query,
++  name,
++  hostId,
++  recommendedPaths,
++  disabled,
++  autoFocus,
++  onQueryChange,
++  onNameChange,
++  onSelectRow,
++  onLocationChange,
++}: {
++  view: OtherHostTabView;
++  query: string;
++  name: string;
++  hostId: string | null;
++  recommendedPaths: string[];
++  disabled: boolean;
++  autoFocus: boolean;
++  onQueryChange: (query: string) => void;
++  onNameChange: (name: string) => void;
++  onSelectRow: (index: number) => void;
++  onLocationChange: (location: string) => void;
++}) {
++  const editable = !disabled && !view.unavailable;
++  return (
++    <View style={styles.body}>
++      <FormTextInput
++        initialValue={query}
++        onChangeText={onQueryChange}
++        onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
++        leading={searchIcon}
++        placeholder="Search projects on other hosts"
++        accessibilityLabel="Search projects on other hosts"
++        autoFocus={autoFocus}
++        autoCapitalize="none"
++        autoCorrect={false}
++        returnKeyType="go"
++        editable={editable}
++        testID="add-project-flow-input"
++      />
++      <ResultList
++        rows={view.rows}
++        activeIndex={view.activeIndex}
++        notice={view.notice}
++        onSelect={onSelectRow}
++        disabled={disabled}
++        testID={RESULTS_TEST_ID}
++      />
++      {view.canName ? (
++        <View style={styles.nameField}>
++          <FormTextInput
++            initialValue={name}
++            onChangeText={onNameChange}
++            onSubmitEditing={isWeb ? undefined : (view.primary.submit ?? undefined)}
++            leading={nameIcon}
++            placeholder={view.defaultName ? `Folder name (${view.defaultName})` : "Folder name"}
++            accessibilityLabel="Folder name"
++            autoCapitalize="none"
++            autoCorrect={false}
++            returnKeyType="go"
++            editable={editable}
++            invalid={Boolean(view.nameError)}
++            testID="add-project-flow-project-name"
++          />
++          {view.nameError ? (
++            <Text style={styles.nameError} numberOfLines={1} testID="add-project-flow-name-error">
++              {view.nameError}
++            </Text>
++          ) : null}
++        </View>
++      ) : null}
++      <LocationField
++        hostId={hostId}
++        location={view.location}
++        destination={view.destination}
++        recommendedPaths={recommendedPaths}
++        onChange={onLocationChange}
++        disabled={!editable}
++        testID="add-project-flow-location"
++      />
++    </View>
++  );
++}
++
++const styles = StyleSheet.create((theme) => ({
++  body: {
++    flex: 1,
++    minHeight: 0,
++    gap: theme.spacing[3],
++  },
++  nameField: {
++    gap: theme.spacing[1],
++  },
++  nameError: {
++    color: theme.colors.statusDanger,
++    fontSize: theme.fontSize.sm,
++  },
++}));
+diff --git a/packages/app/src/components/hosts/host-picker.tsx b/packages/app/src/components/hosts/host-picker.tsx
+index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976999ea4aa 100644
+--- a/packages/app/src/components/hosts/host-picker.tsx
++++ b/packages/app/src/components/hosts/host-picker.tsx
+@@ -11,6 +11,7 @@ import { Text, View } from "react-native";
+ import { Check, Plus, Server } from "lucide-react-native";
+ import { StyleSheet, withUnistyles } from "react-native-unistyles";
+ import { HostStatusDot } from "@/components/host-status-dot";
++import { Button } from "@/components/ui/button";
+ import { Combobox, type ComboboxProps } from "@/components/ui/combobox";
+ import { PressHighlight } from "@/components/ui/press-highlight";
+ import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
+@@ -62,10 +63,17 @@ export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElem
+   );
+ }
+ 
++/** A per-host note and action a picker's caller adds to that host's row. */
++export interface HostPickerOptionExtras {
++  description?: string;
++  action?: { label: string; onPress: () => void; testID?: string };
++}
++
+ export interface HostPickerOptionProps {
+   serverId: string;
+   label: string;
+   appearance: HostAppearance;
++  extras?: HostPickerOptionExtras | null;
+   selected?: boolean;
+   active: boolean;
+   onPress: () => void;
+@@ -76,6 +84,7 @@ export function HostPickerOption({
+   serverId,
+   label,
+   appearance,
++  extras,
+   selected,
+   active,
+   onPress,
+@@ -90,10 +99,14 @@ export function HostPickerOption({
+   const handlePointerEnter = useCallback(() => setHovered(true), []);
+   const handlePointerLeave = useCallback(() => setHovered(false), []);
+   const isOffline = status === "offline" || status === "error";
++  const extraAction = extras?.action;
++  const handleExtraActionPress = useCallback(() => {
++    extraAction?.onPress();
++  }, [extraAction]);
+ 
+   return (
+     <View
+-      style={styles.rowEnvelope}
++      style={[styles.rowEnvelope, extraAction && styles.rowEnvelopeWithAction]}
+       onPointerEnter={handlePointerEnter}
+       onPointerLeave={handlePointerLeave}
+     >
+@@ -101,7 +114,11 @@ export function HostPickerOption({
+         testID={testID}
+         onPress={onPress}
+         highlightStyle={styles.rowHighlighted}
+-        style={[styles.hostRow, (hovered || active) && styles.rowHighlighted]}
++        style={[
++          styles.hostRow,
++          extraAction && styles.hostRowFlex,
++          (hovered || active) && styles.rowHighlighted,
++        ]}
+         accessibilityRole="button"
+         accessibilityLabel={label}
+       >
+@@ -120,13 +137,31 @@ export function HostPickerOption({
+               {label}
+             </Text>
+           </View>
+-          <HostConnectionLine serverId={serverId} />
++          {extras?.description ? (
++            <Text style={styles.extraDescription} numberOfLines={1}>
++              {extras.description}
++            </Text>
++          ) : (
++            <HostConnectionLine serverId={serverId} />
++          )}
+         </View>
+         <View style={styles.hostTrailing}>
+           <HostLatencyLabel serverId={serverId} />
+           {selected ? <ThemedCheck size={ICON_SIZE.sm} uniProps={mutedIconMapping} /> : null}
+         </View>
+       </PressHighlight>
++      {extraAction ? (
++        <View style={styles.extraActionSlot}>
++          <Button
++            variant="outline"
++            size="sm"
++            onPress={handleExtraActionPress}
++            testID={extraAction.testID}
++          >
++            {extraAction.label}
++          </Button>
++        </View>
++      ) : null}
+     </View>
+   );
+ }
+@@ -245,6 +280,7 @@ export interface HostPickerProps {
+   desktopMinWidth?: number;
+   addHostTestID?: string;
+   hostOptionTestID?: (serverId: string) => string;
++  hostOptionExtras?: (serverId: string) => HostPickerOptionExtras | null;
+   children: ReactNode;
+ }
+ 
+@@ -267,6 +303,7 @@ export function HostPicker({
+   desktopMinWidth = DEFAULT_DESKTOP_MIN_WIDTH,
+   addHostTestID,
+   hostOptionTestID,
++  hostOptionExtras,
+   children,
+ }: HostPickerProps): ReactElement {
+   const { t } = useTranslation();
+@@ -376,6 +413,7 @@ export function HostPicker({
+           serverId={option.id}
+           label={option.label}
+           appearance={appearance}
++          extras={hostOptionExtras?.(option.id) ?? null}
+           selected={selected}
+           active={active}
+           onPress={onPress}
+@@ -387,6 +425,7 @@ export function HostPicker({
+       addHostTestID,
+       appearanceByServerId,
+       firstActionOptionId,
++      hostOptionExtras,
+       hostOptionTestID,
+       orderedHosts.length,
+     ],
+@@ -424,6 +463,23 @@ const styles = StyleSheet.create((theme) => ({
+   rowEnvelope: {
+     position: "relative",
+   },
++  rowEnvelopeWithAction: {
++    flexDirection: "row",
++    alignItems: "center",
++  },
++  hostRowFlex: {
++    flex: 1,
++    minWidth: 0,
++  },
++  extraDescription: {
++    fontSize: theme.fontSize.sm,
++    lineHeight: 16,
++    color: theme.colors.foregroundMuted,
++  },
++  extraActionSlot: {
++    paddingRight: theme.spacing[2],
++    flexShrink: 0,
++  },
+   // Shared leading rail: the status dot on host rows and the '+' / All hosts glyph share one
+   // centered 16px column aligned to the first line's 18px line-height.
+   leadingRailSlot: {
+diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
+index 82f29b486c2f468fac78a902e299e0dbc84a4bd9..c79683976e1d1fadaece710daa2d30ac46171f80 100644
+--- a/packages/app/src/i18n/resources/ar.ts
++++ b/packages/app/src/i18n/resources/ar.ts
+@@ -1453,6 +1453,7 @@ export const ar: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "مساحة عمل جديدة",
+     create: "يخلق",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
+index 3fe769ea119210e84d375250612b1e729e4ffe0f..34129e97e10b8757444b6fe600ebfe68072bb048 100644
+--- a/packages/app/src/i18n/resources/en.ts
++++ b/packages/app/src/i18n/resources/en.ts
+@@ -1480,6 +1480,10 @@ export const en = {
+   },
+   newWorkspace: {
+     title: "New workspace",
++    hostPicker: {
++      projectMissing: "(project not exists)",
++      setup: "Setup",
++    },
+     create: "Create",
+     isolation: {
+       local: "Project directory",
+diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
+index b4cf26a6fbac2179d75bbe948e374aebf0b161b3..096f90de0a83ad25a1aa6c090be384b33808fdb5 100644
+--- a/packages/app/src/i18n/resources/es.ts
++++ b/packages/app/src/i18n/resources/es.ts
+@@ -1490,6 +1490,7 @@ export const es: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "Nuevo espacio de trabajo",
+     create: "Crear",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
+index 90813e6ff4295c0a2d7cc7edcc853a808f4ebe5d..dfe9c9dc4a02d26f374c9564013faf092fad58f5 100644
+--- a/packages/app/src/i18n/resources/fr.ts
++++ b/packages/app/src/i18n/resources/fr.ts
+@@ -1483,6 +1483,7 @@ export const fr: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "Nouvel espace de travail",
+     create: "Créer",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
+index 70e86c202253d8f47fc6b7ec9e98d86c1224d82a..7bde2de9c2f5045d0f8e52f76bc072067ed2124f 100644
+--- a/packages/app/src/i18n/resources/ja.ts
++++ b/packages/app/src/i18n/resources/ja.ts
+@@ -1468,6 +1468,7 @@ export const ja: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "新しいワークスペース",
+     create: "作成",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
+index 7244f935fe19b41043df736b5eaf8b4138fed842..e917fc44929c3361eda3d165fde0228cd5a3a410 100644
+--- a/packages/app/src/i18n/resources/ko.ts
++++ b/packages/app/src/i18n/resources/ko.ts
+@@ -1460,6 +1460,7 @@ export const ko: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "새 워크스페이스",
+     create: "생성",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
+index 9a25988314500bf81bbc9719170d25c10d633279..ad8155f509bde6ec6d2f1d9496db51b34db3ca56 100644
+--- a/packages/app/src/i18n/resources/pt-BR.ts
++++ b/packages/app/src/i18n/resources/pt-BR.ts
+@@ -1480,6 +1480,7 @@ export const ptBR: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "Novo workspace",
+     create: "Criar",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
+index 94cd56825a35c5bf0a54970dc14a3b7cc70b7fca..2b065a8690d62afd3e23abaf47852dd612c0e3b0 100644
+--- a/packages/app/src/i18n/resources/ru.ts
++++ b/packages/app/src/i18n/resources/ru.ts
+@@ -1473,6 +1473,7 @@ export const ru: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "Новое рабочее пространство",
+     create: "Создать",
+     isolation: {
+diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
+index 4f925a6783bad0001821599d1edfc301a7f07cfc..f95a6016790cdd1951f88aa3417772d951e3fd0d 100644
+--- a/packages/app/src/i18n/resources/zh-CN.ts
++++ b/packages/app/src/i18n/resources/zh-CN.ts
+@@ -1442,6 +1442,7 @@ export const zhCN: TranslationResources = {
+     },
+   },
+   newWorkspace: {
++    hostPicker: en.newWorkspace.hostPicker,
+     title: "新建 workspace",
+     create: "创建",
+     isolation: {
+diff --git a/packages/app/src/screens/new-workspace/form/index.tsx b/packages/app/src/screens/new-workspace/form/index.tsx
+index e0f82a9293638fe3857fa2402eb3cdc8f0e1b1dd..4ec7930b0f3461874edb60dcc828b63ef35bc89d 100644
+--- a/packages/app/src/screens/new-workspace/form/index.tsx
++++ b/packages/app/src/screens/new-workspace/form/index.tsx
+@@ -13,7 +13,9 @@ import { StyleSheet } from "react-native-unistyles";
+ import type { CheckoutWorktree, TerminalProfile } from "@getpaseo/protocol/messages";
+ import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
+ import { HostStatusDot } from "@/components/host-status-dot";
+-import { HostPicker } from "@/components/hosts/host-picker";
++import { HostPicker, type HostPickerOptionExtras } from "@/components/hosts/host-picker";
++import { useHostRuntimeConnectionStatuses } from "@/runtime/host-runtime";
++import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
+ import type { LaunchTarget } from "@/new-workspace-launch/target";
+ import type { HostProjectListItem } from "@/projects/host-projects";
+ import type { HostProfile } from "@/types/host-connection";
+@@ -428,6 +430,32 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
+       ),
+     [selectedProject, selectedProjectIconUri],
+   );
++  const openAddProject = useAddProjectFlowStore((state) => state.open);
++  const onHostPickerOpenChange = host.onOpenChange;
++  const hostIds = useMemo(() => host.allHosts.map((h) => h.serverId), [host.allHosts]);
++  const connectionStatuses = useHostRuntimeConnectionStatuses(hostIds);
++  // A host without the selected project says so, and offers to set it up by cloning the project
++  // there from a host that has it. Add project only opens on an online host.
++  const hostOptionExtras = useCallback(
++    (serverId: string): HostPickerOptionExtras | null => {
++      if (!selectedProject) return null;
++      if (selectedProject.hosts.some((placement) => placement.serverId === serverId)) return null;
++      const description = t("newWorkspace.hostPicker.projectMissing");
++      if (connectionStatuses.get(serverId) !== "online") return { description };
++      return {
++        description,
++        action: {
++          label: t("newWorkspace.hostPicker.setup"),
++          testID: `new-workspace-host-setup-${serverId}`,
++          onPress: () => {
++            onHostPickerOpenChange(false);
++            openAddProject(serverId, { cloneFromOtherHostQuery: selectedProject.projectName });
++          },
++        },
++      };
++    },
++    [connectionStatuses, onHostPickerOpenChange, openAddProject, selectedProject, t],
++  );
+   const hostIcon = useMemo(
+     () => <HostStatusDot serverId={host.selectedServerId} />,
+     [host.selectedServerId],
+@@ -466,6 +494,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
+       desktopPlacement="bottom-start"
+       desktopMinWidth={320}
+       hostOptionTestID={hostOptionTestID}
++      hostOptionExtras={hostOptionExtras}
+     >
+       <FieldTrigger
+         ref={host.anchorRef}
+diff --git a/packages/app/src/stores/add-project-flow-store.ts b/packages/app/src/stores/add-project-flow-store.ts
+index 830bbb36d6e5435b560c580803c490c19085300d..2c78c6e2e78bfb5c7248c8e82107a3d37f659338 100644
+--- a/packages/app/src/stores/add-project-flow-store.ts
++++ b/packages/app/src/stores/add-project-flow-store.ts
+@@ -3,13 +3,19 @@ import { create } from "zustand";
+ export interface AddProjectFlowRequest {
+   id: number;
+   preferredHostId?: string;
++  /** Opens on "Clone from other host" for the preferred host, searching for this. */
++  cloneFromOtherHostQuery?: string;
++}
++
++export interface AddProjectFlowOpenOptions {
++  cloneFromOtherHostQuery?: string;
+ }
+ 
+ interface AddProjectFlowStoreState {
+   request: AddProjectFlowRequest | null;
+   /** The parent directory last used to clone or create a project, per host, for this session. */
+   lastLocationByHost: Record<string, string>;
+-  open: (preferredHostId?: string) => void;
++  open: (preferredHostId?: string, options?: AddProjectFlowOpenOptions) => void;
+   close: () => void;
+   rememberLocation: (hostId: string, location: string) => void;
+ }
+@@ -19,11 +25,14 @@ let nextRequestId = 1;
+ export const useAddProjectFlowStore = create<AddProjectFlowStoreState>((set) => ({
+   request: null,
+   lastLocationByHost: {},
+-  open: (preferredHostId) => {
++  open: (preferredHostId, options) => {
+     set({
+       request: {
+         id: nextRequestId++,
+         ...(preferredHostId ? { preferredHostId } : {}),
++        ...(options?.cloneFromOtherHostQuery
++          ? { cloneFromOtherHostQuery: options.cloneFromOtherHostQuery }
++          : {}),
+       },
+     });
+   },

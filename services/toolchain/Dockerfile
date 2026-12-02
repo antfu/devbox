@@ -8,7 +8,7 @@
 # the tag moves with every node and Debian release, and a new base rebuilds every layer of every image, about
 # 2 GB to download. Bump the digest on purpose, e.g. when moving to a new paseo release:
 # `docker buildx imagetools inspect node:22-bookworm-slim` prints the current one.
-ARG NODE_IMAGE=node:22-bookworm-slim@sha256:170fab707454b1350981adcdc2f536ec21f24d06d7f008e8d40064afeacb8a94
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 FROM ${NODE_IMAGE}
 
 # Layers run from the least to the most often changed, so an edit near the bottom keeps the heavy layers

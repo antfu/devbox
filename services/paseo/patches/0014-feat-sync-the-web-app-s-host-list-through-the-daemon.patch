@@ -26,19 +26,18 @@ Fork-Change: F-20
 ---
  packages/app/src/app/_layout.tsx              |   2 +
  .../add-host/internal/add-host-modal.tsx      |  17 +-
- packages/app/src/hosts/host-icon-store.ts     |   4 +
- .../hosts/host-registry-sync-model.test.ts    | 116 ++++++++++++
- .../app/src/hosts/host-registry-sync-model.ts |  90 ++++++++++
- packages/app/src/hosts/host-registry-sync.ts  | 165 ++++++++++++++++++
- packages/app/src/hosts/serving-daemon.ts      |  56 ++++++
- packages/client/src/daemon-client.ts          |  31 ++++
+ .../hosts/host-registry-sync-model.test.ts    | 123 ++++++++++++++
+ .../app/src/hosts/host-registry-sync-model.ts |  84 ++++++++++
+ packages/app/src/hosts/host-registry-sync.ts  | 156 ++++++++++++++++++
+ packages/app/src/hosts/serving-daemon.ts      |  56 +++++++
+ packages/client/src/daemon-client-core.ts     |  31 ++++
  packages/protocol/src/messages.ts             |  52 ++++++
  .../src/server/app-host-registry.test.ts      |  61 +++++++
- .../server/src/server/app-host-registry.ts    | 102 +++++++++++
+ .../server/src/server/app-host-registry.ts    | 102 ++++++++++++
  .../authorization/operation-permissions.ts    |   4 +
  packages/server/src/server/session.ts         |   5 +
  .../server/src/server/websocket-server.ts     |   2 +
- 14 files changed, 706 insertions(+), 1 deletion(-)
+ 13 files changed, 694 insertions(+), 1 deletion(-)
  create mode 100644 packages/app/src/hosts/host-registry-sync-model.test.ts
  create mode 100644 packages/app/src/hosts/host-registry-sync-model.ts
  create mode 100644 packages/app/src/hosts/host-registry-sync.ts
@@ -47,10 +46,10 @@ Fork-Change: F-20
  create mode 100644 packages/server/src/server/app-host-registry.ts
 
 diff --git a/packages/app/src/app/_layout.tsx b/packages/app/src/app/_layout.tsx
-index 6953d817bd38c16da552b72aa6c24dc57453102f..c09bea1eae75cbf61b7687c1fba34a5bae56a324 100644
+index d8b72f087befcb0449a78afe5f4eb19ab1b31348..277e0caed1156113df9e152d9b659c508a14ef96 100644
 --- a/packages/app/src/app/_layout.tsx
 +++ b/packages/app/src/app/_layout.tsx
-@@ -148,6 +148,7 @@ import {
+@@ -149,6 +149,7 @@ import {
  import { PluginCatalogSync } from "@/plugins";
  import { NotificationOpenRouter } from "@/notification-open/react";
  import { ensureOsNotificationPermission } from "@/utils/os-notifications";
@@ -58,7 +57,7 @@ index 6953d817bd38c16da552b72aa6c24dc57453102f..c09bea1eae75cbf61b7687c1fba34a5b
  
  polyfillCrypto();
  
-@@ -702,6 +703,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
+@@ -693,6 +694,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
          <DesktopWindowControlsSync />
          <OfferLinkListener />
          <HostSessionManager />
@@ -106,27 +105,12 @@ index d5a83aa7319ac937ec0d1dacf8e7f67473bab34e..0da407fc81f4bb681cb049a14f345fda
  
    const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
    const hostFieldStyle = useMemo(() => [styles.field, styles.hostField], []);
-diff --git a/packages/app/src/hosts/host-icon-store.ts b/packages/app/src/hosts/host-icon-store.ts
-index 9a2a4f6274781eea57068bf09f0341db416f000d..64cfd5ea898237746b4fadb1133c1da1d4d866f8 100644
---- a/packages/app/src/hosts/host-icon-store.ts
-+++ b/packages/app/src/hosts/host-icon-store.ts
-@@ -98,6 +98,10 @@ export function getHostIcons(): Readonly<Record<string, HostIconName>> {
-   return useHostIconStore.getState().icons;
- }
- 
-+export function subscribeHostIcons(listener: () => void): () => void {
-+  return useHostIconStore.subscribe(listener);
-+}
-+
- /** Replaces every saved icon at once, as a pasted or synced host list does. */
- export async function replaceHostIcons(icons: Record<string, HostIconName>): Promise<void> {
-   useHostIconStore.setState({ icons });
 diff --git a/packages/app/src/hosts/host-registry-sync-model.test.ts b/packages/app/src/hosts/host-registry-sync-model.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..497a3941057bf31d68d14ab1e4740d5fe908d1e2
+index 0000000000000000000000000000000000000000..975cc02dab7598a7315bbf9234bc1e168c272bf4
 --- /dev/null
 +++ b/packages/app/src/hosts/host-registry-sync-model.test.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,123 @@
 +import { describe, expect, it } from "vitest";
 +import type { HostConfigEntry } from "@/hosts/host-config-transfer";
 +import type { HostProfile } from "@/types/host-connection";
@@ -225,31 +209,37 @@ index 0000000000000000000000000000000000000000..497a3941057bf31d68d14ab1e4740d5f
 +      connections: [{ id: "routed:a", type: "routed", originServerId: "a" }],
 +      preferredConnectionId: "routed:a",
 +    };
-+    const result = applyHostConfigEntries({
++    const hosts = applyHostConfigEntries({
 +      hosts: [saved, host("gone"), routedOnly],
-+      icons: { gone: "cloud", r: "cpu" },
-+      entries: [{ profile: host("a", "A2"), icon: "laptop" }, entry("new")],
++      entries: [
++        {
++          profile: {
++            ...host("a", "A2"),
++            appearance: { color: "none", icon: "laptop", badgeDisplay: null },
++          },
++        },
++        entry("new"),
++      ],
 +      now: NOW,
 +    });
-+    expect(result.hosts.map((item) => [item.serverId, item.label, item.createdAt])).toEqual([
++    expect(hosts.map((item) => [item.serverId, item.label, item.createdAt])).toEqual([
 +      ["a", "A2", saved.createdAt],
 +      ["new", "new", NOW],
 +      ["r", "r", routedOnly.createdAt],
 +    ]);
-+    expect(result.hosts[0]?.connections.map((connection) => connection.id)).toEqual([
++    expect(hosts[0]?.connections.map((connection) => connection.id)).toEqual([
 +      "direct:a:6767",
 +      "routed:b",
 +    ]);
-+    expect(result.icons).toEqual({ a: "laptop", r: "cpu" });
++    expect(hosts[0]?.appearance.icon).toBe("laptop");
 +  });
 +});
 diff --git a/packages/app/src/hosts/host-registry-sync-model.ts b/packages/app/src/hosts/host-registry-sync-model.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f32dec5b0fb02a5fb3aaa2e87e029ea496b94420
+index 0000000000000000000000000000000000000000..5f195caab4108ef0c82de886e2e8ac821e366256
 --- /dev/null
 +++ b/packages/app/src/hosts/host-registry-sync-model.ts
-@@ -0,0 +1,90 @@
-+import type { HostIconName } from "@/hosts/host-icons";
+@@ -0,0 +1,84 @@
 +import {
 +  type HostConfigEntry,
 +  parseHostConfig,
@@ -307,19 +297,17 @@ index 0000000000000000000000000000000000000000..f32dec5b0fb02a5fb3aaa2e87e029ea4
 +/**
 + * The registry after a synced list: each synced host replaces the saved one, which keeps its
 + * creation time and routed connections. Saved hosts with only routed connections are never
-+ * synced, so they stay, with their icons.
++ * synced, so they stay.
 + */
 +export function applyHostConfigEntries(input: {
 +  hosts: readonly HostProfile[];
-+  icons: Readonly<Record<string, HostIconName>>;
 +  entries: readonly HostConfigEntry[];
 +  now: string;
-+}): { hosts: HostProfile[]; icons: Record<string, HostIconName> } {
++}): HostProfile[] {
 +  const saved = new Map(input.hosts.map((host) => [host.serverId, host]));
 +  const synced = new Set(input.entries.map((entry) => entry.profile.serverId));
 +  const hosts: HostProfile[] = [];
-+  const icons: Record<string, HostIconName> = {};
-+  for (const { profile, icon } of input.entries) {
++  for (const { profile } of input.entries) {
 +    const previous = saved.get(profile.serverId);
 +    const routed = previous?.connections.filter((connection) => connection.type === "routed") ?? [];
 +    hosts.push({
@@ -328,28 +316,24 @@ index 0000000000000000000000000000000000000000..f32dec5b0fb02a5fb3aaa2e87e029ea4
 +      createdAt: previous?.createdAt ?? input.now,
 +      updatedAt: input.now,
 +    });
-+    if (icon) icons[profile.serverId] = icon;
 +  }
 +  for (const host of input.hosts) {
 +    if (synced.has(host.serverId)) continue;
 +    if (!host.connections.every((connection) => connection.type === "routed")) continue;
 +    hosts.push(host);
-+    const icon = input.icons[host.serverId];
-+    if (icon) icons[host.serverId] = icon;
 +  }
-+  return { hosts, icons };
++  return hosts;
 +}
 diff --git a/packages/app/src/hosts/host-registry-sync.ts b/packages/app/src/hosts/host-registry-sync.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..155dfeba1b61b15b04170e3091530c0f0120f8b0
+index 0000000000000000000000000000000000000000..ebd1657c3f4ad3d47cdc51a1f4968370a52efc68
 --- /dev/null
 +++ b/packages/app/src/hosts/host-registry-sync.ts
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,156 @@
 +import AsyncStorage from "@react-native-async-storage/async-storage";
 +import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 +import { useEffect } from "react";
 +import { type HostConfigEntry, serializeHostConfig } from "@/hosts/host-config-transfer";
-+import { getHostIcons, replaceHostIcons, subscribeHostIcons } from "@/hosts/host-icon-store";
 +import {
 +  applyHostConfigEntries,
 +  mergeHostConfigEntries,
@@ -388,13 +372,9 @@ index 0000000000000000000000000000000000000000..155dfeba1b61b15b04170e3091530c0f
 +}
 +
 +function localEntries(): HostConfigEntry[] {
-+  const icons = getHostIcons();
 +  return getHostRuntimeStore()
 +    .getHosts()
-+    .map((profile) => {
-+      const icon = icons[profile.serverId];
-+      return icon ? { profile, icon } : { profile };
-+    });
++    .map((profile) => ({ profile }));
 +}
 +
 +/** Same hosts as text, whatever the key order of the objects they came from. */
@@ -437,14 +417,12 @@ index 0000000000000000000000000000000000000000..155dfeba1b61b15b04170e3091530c0f
 +    });
 +    const mergedText = serializeHostConfig(merged);
 +    if (mergedText !== canonical(localText)) {
-+      const next = applyHostConfigEntries({
++      const hosts = applyHostConfigEntries({
 +        hosts: getHostRuntimeStore().getHosts(),
-+        icons: getHostIcons(),
 +        entries: merged,
 +        now: new Date().toISOString(),
 +      });
-+      await getHostRuntimeStore().replaceHosts(next.hosts);
-+      await replaceHostIcons(next.icons);
++      await getHostRuntimeStore().replaceHosts(hosts);
 +    }
 +    let revision = remote.revision;
 +    if (remoteText === null || mergedText !== canonical(remoteText)) {
@@ -483,7 +461,6 @@ index 0000000000000000000000000000000000000000..155dfeba1b61b15b04170e3091530c0f
 +  }
 +
 +  const unsubscribeHosts = getHostRuntimeStore().subscribeHostList(schedule);
-+  const unsubscribeIcons = subscribeHostIcons(schedule);
 +  const interval = setInterval(() => void run(), SYNC_INTERVAL_MS);
 +  void run();
 +  return () => {
@@ -491,7 +468,6 @@ index 0000000000000000000000000000000000000000..155dfeba1b61b15b04170e3091530c0f
 +    if (debounce) clearTimeout(debounce);
 +    clearInterval(interval);
 +    unsubscribeHosts();
-+    unsubscribeIcons();
 +  };
 +}
 +
@@ -572,20 +548,20 @@ index 0000000000000000000000000000000000000000..ca61e3081d8358df6454ebe539aa4380
 +  }, []);
 +  return daemon;
 +}
-diff --git a/packages/client/src/daemon-client.ts b/packages/client/src/daemon-client.ts
-index bc2bf47bd44f94ad1d8e1745ec66705443ca80e8..c7834c4019335aba2d4ec8f231277f5e282c7f51 100644
---- a/packages/client/src/daemon-client.ts
-+++ b/packages/client/src/daemon-client.ts
-@@ -124,6 +124,8 @@ import type {
-   UsageReportEntry,
+diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
+index 1c1fffc87a6a689ec5f0a7feca5bdf1a033b5395..34f8b880948b41a1027a6c2a8f8c80f64479b510 100644
+--- a/packages/client/src/daemon-client-core.ts
++++ b/packages/client/src/daemon-client-core.ts
+@@ -125,6 +125,8 @@ import type {
    DaemonGetStatusResponse,
+   DaemonTailscaleSetResponse,
    DaemonGetHostStatsResponse,
 +  DaemonAppHostRegistryGetResponse,
 +  DaemonAppHostRegistrySetResponse,
    DaemonGetPairingOfferResponse,
    DaemonConfigReloadResponse,
    DiagnosticsResponse,
-@@ -6143,6 +6145,35 @@ export class DaemonClient {
+@@ -6299,6 +6301,35 @@ export class DaemonClientCore {
      });
    }
  
@@ -622,10 +598,10 @@ index bc2bf47bd44f94ad1d8e1745ec66705443ca80e8..c7834c4019335aba2d4ec8f231277f5e
      this.requireDaemonConfigReloadSupport();
      return this.sendNamespacedCorrelatedSessionRequest({
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 6f0e5c6eca1f070d523ec602495ce622b30c7c93..534674d354e07fa0b2c3706743fd7667d5ffba8d 100644
+index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a930183fd6f828 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -1571,6 +1571,21 @@ export const DaemonGetHostStatsRequestSchema = z.object({
+@@ -1627,6 +1627,21 @@ export const DaemonGetHostStatsRequestSchema = z.object({
    requestId: z.string(),
  });
  
@@ -647,16 +623,16 @@ index 6f0e5c6eca1f070d523ec602495ce622b30c7c93..534674d354e07fa0b2c3706743fd7667
  export const DaemonGetPairingOfferRequestSchema = z.object({
    type: z.literal("daemon.get_pairing_offer.request"),
    requestId: z.string(),
-@@ -3639,6 +3654,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
-   WaitForFinishRequestSchema,
+@@ -3723,6 +3738,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetStatusRequestSchema,
+   DaemonTailscaleSetRequestSchema,
    DaemonGetHostStatsRequestSchema,
 +  DaemonAppHostRegistryGetRequestSchema,
 +  DaemonAppHostRegistrySetRequestSchema,
    DaemonGetPairingOfferRequestSchema,
    DaemonConfigReloadRequestSchema,
    HubManagementDaemonConnectRequestSchema,
-@@ -4245,6 +4262,8 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4356,6 +4373,8 @@ export const ServerInfoStatusPayloadSchema = z
          worktreeDefaultSetup: z.boolean().optional(),
          // COMPAT(hostStats): added in v0.15.4, remove gate after 2027-05-12.
          hostStats: z.boolean().optional(),
@@ -665,7 +641,7 @@ index 6f0e5c6eca1f070d523ec602495ce622b30c7c93..534674d354e07fa0b2c3706743fd7667
        })
        .optional(),
    })
-@@ -5616,6 +5635,31 @@ export const DaemonGetHostStatsResponseSchema = z.object({
+@@ -5753,6 +5772,31 @@ export const DaemonGetHostStatsResponseSchema = z.object({
      .passthrough(),
  });
  
@@ -697,16 +673,16 @@ index 6f0e5c6eca1f070d523ec602495ce622b30c7c93..534674d354e07fa0b2c3706743fd7667
  export const DaemonGetStatusResponseSchema = z.object({
    type: z.literal("daemon.get_status.response"),
    payload: z
-@@ -7832,6 +7876,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
-   SetVoiceModeResponseMessageSchema,
+@@ -8042,6 +8086,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetStatusResponseSchema,
+   DaemonTailscaleSetResponseSchema,
    DaemonGetHostStatsResponseSchema,
 +  DaemonAppHostRegistryGetResponseSchema,
 +  DaemonAppHostRegistrySetResponseSchema,
    DaemonGetPairingOfferResponseSchema,
    DaemonConfigReloadResponseSchema,
    HubManagementDaemonConnectResponseSchema,
-@@ -8105,6 +8151,12 @@ export type ListProviderFeaturesResponseMessage = z.infer<
+@@ -8316,6 +8362,12 @@ export type ListProviderFeaturesResponseMessage = z.infer<
  export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
  export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
  export type DaemonGetHostStatsResponse = z.infer<typeof DaemonGetHostStatsResponseSchema>;
@@ -895,21 +871,21 @@ index 0000000000000000000000000000000000000000..483f15ee1fbbeb8448278ee1312cb217
 +  };
 +}
 diff --git a/packages/server/src/server/authorization/operation-permissions.ts b/packages/server/src/server/authorization/operation-permissions.ts
-index cb98a10428dc72c852260a22ee4433d50dba5ad1..def44a13cd411d8186a37d5679cc6f0fc9632ca2 100644
+index 194f7e11008415ca53115ba113d06614db4ed2ec..02f7dcc26d42a732be72665b298a72966ec8f749 100644
 --- a/packages/server/src/server/authorization/operation-permissions.ts
 +++ b/packages/server/src/server/authorization/operation-permissions.ts
-@@ -83,6 +83,8 @@ const INBOUND_PERMISSION = {
-   "daemon.get_pairing_offer.request": "access.manage",
+@@ -88,6 +88,8 @@ const INBOUND_PERMISSION = {
    "daemon.get_status.request": "daemon.read",
+   "daemon.tailscale.set.request": "daemon.manage",
    "daemon.get_host_stats.request": "daemon.read",
 +  "daemon.app_host_registry.get.request": "daemon.manage",
 +  "daemon.app_host_registry.set.request": "daemon.manage",
    "daemon.update.request": "daemon.manage",
    delete_agent_request: "workspace.write",
    "diagnostics.request": "daemon.read",
-@@ -338,6 +340,8 @@ const OUTBOUND_PERMISSION = {
-   "daemon.get_pairing_offer.response": "access.manage",
+@@ -350,6 +352,8 @@ const OUTBOUND_PERMISSION = {
    "daemon.get_status.response": "daemon.read",
+   "daemon.tailscale.set.response": "daemon.manage",
    "daemon.get_host_stats.response": "daemon.read",
 +  "daemon.app_host_registry.get.response": "daemon.manage",
 +  "daemon.app_host_registry.set.response": "daemon.manage",
@@ -917,10 +893,10 @@ index cb98a10428dc72c852260a22ee4433d50dba5ad1..def44a13cd411d8186a37d5679cc6f0f
    "daemon.update.response": "daemon.manage",
    "diagnostics.response": "daemon.read",
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index 194875efdde532f4ebb77efb226d1fd7fec06d92..73e85b602be3ecc3810e00f56431e9e1408d852b 100644
+index febae7ecc44480e42f2d705628b965609319fbda..d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -331,6 +331,7 @@ import { runGitCommand } from "../utils/run-git-command.js";
+@@ -333,6 +333,7 @@ import { runGitCommand } from "../utils/run-git-command.js";
  import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
  import { readHostStats } from "./host-stats.js";
@@ -928,9 +904,9 @@ index 194875efdde532f4ebb77efb226d1fd7fec06d92..73e85b602be3ecc3810e00f56431e9e1
  
  type ProviderSubagentManagerEvent = Extract<
    AgentManagerEvent,
-@@ -3681,6 +3682,10 @@ export class Session {
+@@ -3783,6 +3784,10 @@ export class Session {
        case "register_push_token":
-         this.handleRegisterPushToken(msg.token);
+         this.handleRegisterPushToken(msg.token, msg.preferences);
          return;
 +      case "daemon.app_host_registry.get.request":
 +      case "daemon.app_host_registry.set.request":
@@ -940,10 +916,10 @@ index 194875efdde532f4ebb77efb226d1fd7fec06d92..73e85b602be3ecc3810e00f56431e9e1
          this.pushNotifications.revoke(msg.token);
          if (this.currentClientMetadata().pushToken?.trim() === msg.token.trim()) {
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 0b7d0e7c708bfc9c45c8b7f69f53576d1f6452b4..924a93f034652726af0ebf91c5e17029a2d11ba2 100644
+index 447332e262c361a1eac9a57309438ca85e3d9a24..0196c3662159e25826a2320fa3abb87efa5d289e 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2290,6 +2290,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2377,6 +2377,8 @@ export class VoiceAssistantWebSocketServer {
          worktreeDefaultSetup: true,
          // COMPAT(hostStats): added in v0.15.4, remove gate after 2027-05-12.
          hostStats: true,

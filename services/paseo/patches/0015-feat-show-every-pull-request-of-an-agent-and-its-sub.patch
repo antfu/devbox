@@ -24,7 +24,7 @@ Fork-Change: F-21
  .../src/composer/agent-pull-requests.test.ts  | 124 ++++++
  .../app/src/composer/agent-pull-requests.ts   | 110 +++++
  .../app/src/composer/pull-request-pills.tsx   |  83 +++-
- packages/client/src/daemon-client.ts          |  11 +
+ packages/client/src/daemon-client-core.ts     |  11 +
  packages/protocol/src/messages.ts             |  57 +++
  .../server/agent-pull-requests/index.test.ts  | 210 +++++++++
  .../src/server/agent-pull-requests/index.ts   | 401 ++++++++++++++++++
@@ -291,7 +291,7 @@ index 0000000000000000000000000000000000000000..1ab72b96a3f992e4cd71f6aa31ebf757
 +  return isConnected ? (query.data ?? NONE) : NONE;
 +}
 diff --git a/packages/app/src/composer/pull-request-pills.tsx b/packages/app/src/composer/pull-request-pills.tsx
-index 2c9f55610747fd79e3c754c76efd5abaee3adc27..d469bfd15c0d40dbf03b23ad7965f8405a1f2084 100644
+index e15f6aedffabad1c444199f27d788aa16307be84..3c8cf3ab48ee5ef3724b365e3d2bcde35fe4eb13 100644
 --- a/packages/app/src/composer/pull-request-pills.tsx
 +++ b/packages/app/src/composer/pull-request-pills.tsx
 @@ -7,11 +7,13 @@ import { CheckIndicator } from "@/components/sidebar/workspace-meta-row/check-in
@@ -372,7 +372,7 @@ index 2c9f55610747fd79e3c754c76efd5abaee3adc27..d469bfd15c0d40dbf03b23ad7965f840
        // A prompt set in Settings → Quick actions wins over the default.
        const customPrompt = useQuickActionPromptsStore.getState().prompts[action];
        const text = customPrompt
-@@ -110,15 +135,22 @@ export const WorkspacePullRequestPills = memo(function WorkspacePullRequestPills
+@@ -109,15 +134,22 @@ export const WorkspacePullRequestPills = memo(function WorkspacePullRequestPills
          toast.error(error instanceof Error ? error.message : String(error));
        }
      },
@@ -400,7 +400,7 @@ index 2c9f55610747fd79e3c754c76efd5abaee3adc27..d469bfd15c0d40dbf03b23ad7965f840
        ))}
      </>
    );
-@@ -164,19 +196,23 @@ function PullRequestPill({ hint }: { hint: PrHint }) {
+@@ -163,19 +195,23 @@ function PullRequestPill({ hint }: { hint: PrHint }) {
  }
  
  function QuickActionPill({
@@ -429,7 +429,7 @@ index 2c9f55610747fd79e3c754c76efd5abaee3adc27..d469bfd15c0d40dbf03b23ad7965f840
    const handleHoverIn = useCallback(() => setIsHovered(true), []);
    const handleHoverOut = useCallback(() => setIsHovered(false), []);
    const bodyStyle = useMemo(
-@@ -200,6 +236,9 @@ function QuickActionPill({
+@@ -199,6 +235,9 @@ function QuickActionPill({
          numberOfLines={1}
        >
          {t(`workspace.git.pr.quickActions.${action}.label`)}
@@ -439,11 +439,11 @@ index 2c9f55610747fd79e3c754c76efd5abaee3adc27..d469bfd15c0d40dbf03b23ad7965f840
        </Text>
      </PressHighlight>
    );
-diff --git a/packages/client/src/daemon-client.ts b/packages/client/src/daemon-client.ts
-index c7834c4019335aba2d4ec8f231277f5e282c7f51..e9b9383ba99bdd4fb149a3ee856a423f18128ee9 100644
---- a/packages/client/src/daemon-client.ts
-+++ b/packages/client/src/daemon-client.ts
-@@ -126,6 +126,7 @@ import type {
+diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
+index 34f8b880948b41a1027a6c2a8f8c80f64479b510..1e0497b3f995c6a5613356d4e22944797546d39f 100644
+--- a/packages/client/src/daemon-client-core.ts
++++ b/packages/client/src/daemon-client-core.ts
+@@ -127,6 +127,7 @@ import type {
    DaemonGetHostStatsResponse,
    DaemonAppHostRegistryGetResponse,
    DaemonAppHostRegistrySetResponse,
@@ -451,7 +451,7 @@ index c7834c4019335aba2d4ec8f231277f5e282c7f51..e9b9383ba99bdd4fb149a3ee856a423f
    DaemonGetPairingOfferResponse,
    DaemonConfigReloadResponse,
    DiagnosticsResponse,
-@@ -6174,6 +6175,16 @@ export class DaemonClient {
+@@ -6330,6 +6331,16 @@ export class DaemonClientCore {
      }
    }
  
@@ -469,10 +469,10 @@ index c7834c4019335aba2d4ec8f231277f5e282c7f51..e9b9383ba99bdd4fb149a3ee856a423f
      this.requireDaemonConfigReloadSupport();
      return this.sendNamespacedCorrelatedSessionRequest({
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6bfdafb04 100644
+index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6e4bb16e6 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -1586,6 +1586,13 @@ export const DaemonAppHostRegistrySetRequestSchema = z.object({
+@@ -1642,6 +1642,13 @@ export const DaemonAppHostRegistrySetRequestSchema = z.object({
    baseRevision: z.number(),
  });
  
@@ -486,7 +486,7 @@ index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6
  export const DaemonGetPairingOfferRequestSchema = z.object({
    type: z.literal("daemon.get_pairing_offer.request"),
    requestId: z.string(),
-@@ -3656,6 +3663,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+@@ -3740,6 +3747,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetHostStatsRequestSchema,
    DaemonAppHostRegistryGetRequestSchema,
    DaemonAppHostRegistrySetRequestSchema,
@@ -494,7 +494,7 @@ index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6
    DaemonGetPairingOfferRequestSchema,
    DaemonConfigReloadRequestSchema,
    HubManagementDaemonConnectRequestSchema,
-@@ -4264,6 +4272,8 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4375,6 +4383,8 @@ export const ServerInfoStatusPayloadSchema = z
          hostStats: z.boolean().optional(),
          // COMPAT(appHostRegistry): added in v0.15.4, remove gate after 2027-05-16.
          appHostRegistry: z.boolean().optional(),
@@ -503,7 +503,7 @@ index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6
        })
        .optional(),
    })
-@@ -5660,6 +5670,50 @@ export const DaemonAppHostRegistrySetResponseSchema = z.object({
+@@ -5797,6 +5807,50 @@ export const DaemonAppHostRegistrySetResponseSchema = z.object({
      .passthrough(),
  });
  
@@ -554,7 +554,7 @@ index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6
  export const DaemonGetStatusResponseSchema = z.object({
    type: z.literal("daemon.get_status.response"),
    payload: z
-@@ -7878,6 +7932,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+@@ -8088,6 +8142,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetHostStatsResponseSchema,
    DaemonAppHostRegistryGetResponseSchema,
    DaemonAppHostRegistrySetResponseSchema,
@@ -562,7 +562,7 @@ index 534674d354e07fa0b2c3706743fd7667d5ffba8d..373455c4e0831fb0492bd4c3e37112c6
    DaemonGetPairingOfferResponseSchema,
    DaemonConfigReloadResponseSchema,
    HubManagementDaemonConnectResponseSchema,
-@@ -8157,6 +8212,8 @@ export type DaemonAppHostRegistryGetResponse = z.infer<
+@@ -8368,6 +8423,8 @@ export type DaemonAppHostRegistryGetResponse = z.infer<
  export type DaemonAppHostRegistrySetResponse = z.infer<
    typeof DaemonAppHostRegistrySetResponseSchema
  >;
@@ -1475,10 +1475,10 @@ index 0000000000000000000000000000000000000000..f9be6fce3618894271b73368d43538da
 +  }
 +}
 diff --git a/packages/server/src/server/authorization/operation-permissions.ts b/packages/server/src/server/authorization/operation-permissions.ts
-index def44a13cd411d8186a37d5679cc6f0fc9632ca2..8445b5a98e604c478d2af5ae89315f96e32113e2 100644
+index 02f7dcc26d42a732be72665b298a72966ec8f749..745149f12c0019cfa72f5cb045df2a9054cea469 100644
 --- a/packages/server/src/server/authorization/operation-permissions.ts
 +++ b/packages/server/src/server/authorization/operation-permissions.ts
-@@ -20,6 +20,7 @@ const INBOUND_PERMISSION = {
+@@ -24,6 +24,7 @@ const INBOUND_PERMISSION = {
    "agent.detach.request": "workspace.write",
    "agent.fork_context.request": "workspace.read",
    "agent.provider_subagents.list.request": "workspace.read",
@@ -1486,7 +1486,7 @@ index def44a13cd411d8186a37d5679cc6f0fc9632ca2..8445b5a98e604c478d2af5ae89315f96
    "agent.background_work.list.request": "workspace.read",
    "agent.background_work.stop.request": ["workspace.write", "hub.execute"],
    "agent.provider_subagents.timeline.get.request": "workspace.read",
-@@ -268,6 +269,7 @@ const OUTBOUND_PERMISSION = {
+@@ -279,6 +280,7 @@ const OUTBOUND_PERMISSION = {
    "agent.detach.response": "workspace.write",
    "agent.fork_context.response": "workspace.read",
    "agent.provider_subagents.list.response": "workspace.read",
@@ -1495,10 +1495,10 @@ index def44a13cd411d8186a37d5679cc6f0fc9632ca2..8445b5a98e604c478d2af5ae89315f96
    "agent.provider_subagents.update": "workspace.read",
    "agent.background_work.list.response": "workspace.read",
 diff --git a/packages/server/src/server/bootstrap.ts b/packages/server/src/server/bootstrap.ts
-index ccd5c7542ed1bcf3dbf98837252ef26cc1f8956b..a41105a933ada695087a5bae2877956ccc416b83 100644
+index 0f16c9d447d7f2fff79542fe599220560658c552..54d80d8bb67b810d75f9ad9deacd1508ff797104 100644
 --- a/packages/server/src/server/bootstrap.ts
 +++ b/packages/server/src/server/bootstrap.ts
-@@ -188,6 +188,7 @@ import {
+@@ -146,6 +146,7 @@ import {
  } from "./workspace-archive-service.js";
  import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
  import { setupAutoArchiveOnMerge } from "./auto-archive-on-merge/index.js";
@@ -1506,7 +1506,7 @@ index ccd5c7542ed1bcf3dbf98837252ef26cc1f8956b..a41105a933ada695087a5bae2877956c
  import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
  import type { TerminalManager } from "../terminal/terminal-manager.js";
  import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
-@@ -1263,6 +1264,14 @@ export async function createPaseoDaemon(
+@@ -1220,6 +1221,14 @@ export async function createPaseoDaemon(
      emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,
    });
  
@@ -1521,7 +1521,7 @@ index ccd5c7542ed1bcf3dbf98837252ef26cc1f8956b..a41105a933ada695087a5bae2877956c
    const createPaseoWorktreeForTools = async (
      input: Parameters<typeof createPaseoWorktreeWorkflow>[1],
      serviceOptions?: Parameters<typeof createPaseoWorktreeWorkflow>[2],
-@@ -2061,6 +2070,7 @@ export async function createPaseoDaemon(
+@@ -2069,6 +2078,7 @@ export async function createPaseoDaemon(
      await finishSubscriptions.close();
      await wsServer?.agentMessages.close();
      agentManager.prepareForShutdown();
@@ -1530,10 +1530,10 @@ index ccd5c7542ed1bcf3dbf98837252ef26cc1f8956b..a41105a933ada695087a5bae2877956c
      await closeAllAgents(logger, agentManager);
      await withTimeout({
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index 73e85b602be3ecc3810e00f56431e9e1408d852b..da807c710eb9108dde41cd9cbc131df321267be2 100644
+index d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5..8f8dcd3cc9015006946e97add813e09d8403da8e 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -332,6 +332,7 @@ import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dis
+@@ -334,6 +334,7 @@ import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dis
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
  import { readHostStats } from "./host-stats.js";
  import { handleAppHostRegistryRequest } from "./app-host-registry.js";
@@ -1541,7 +1541,7 @@ index 73e85b602be3ecc3810e00f56431e9e1408d852b..da807c710eb9108dde41cd9cbc131df3
  
  type ProviderSubagentManagerEvent = Extract<
    AgentManagerEvent,
-@@ -3686,6 +3687,9 @@ export class Session {
+@@ -3788,6 +3789,9 @@ export class Session {
        case "daemon.app_host_registry.set.request":
          this.emit(await handleAppHostRegistryRequest(this.paseoHome, msg));
          return;
@@ -1552,10 +1552,10 @@ index 73e85b602be3ecc3810e00f56431e9e1408d852b..da807c710eb9108dde41cd9cbc131df3
          this.pushNotifications.revoke(msg.token);
          if (this.currentClientMetadata().pushToken?.trim() === msg.token.trim()) {
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 924a93f034652726af0ebf91c5e17029a2d11ba2..4f2b2ddb02b60f76f40e21d8f06fe83809df7615 100644
+index 0196c3662159e25826a2320fa3abb87efa5d289e..ce016a428bbe8be4199d43a44e0b6b0001a0dd8e 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2292,6 +2292,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2379,6 +2379,8 @@ export class VoiceAssistantWebSocketServer {
          hostStats: true,
          // COMPAT(appHostRegistry): added in v0.15.4, remove gate after 2027-05-16.
          appHostRegistry: true,

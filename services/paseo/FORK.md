@@ -4,7 +4,7 @@ This file lists every change our paseo patch series carries on top of upstream, 
 it are in [AGENTS.md](../../AGENTS.md#the-paseo-patches).
 
 - Upstream: [getpaseo/paseo](https://github.com/getpaseo/paseo), checked out at `vendor/paseo`
-- Base: `v0.17.4`
+- Base: `v0.18.2`
 - Series: [patches/](patches), one `git format-patch` file per change, applied in file name order
 
 ## Changes
@@ -114,11 +114,13 @@ patches refer to them in their `Fork-Change` trailer.
   nuxt/devtools" (confirmed: for a clone the name sets the folder and the project name)
 - Why: a clone always lands in `<parent>/<repo name>`, so two repos with the same name collide in one parent.
 - Patches: `feat: name a project while adding it`
-- Touches: protocol `messages.ts` and two of its tests; client `daemon-client.ts` (`cloneGithubProject` takes
-  `directoryName`) and its test; server new `project-clone-directory.ts`, small hook in `session.ts`, the flag
-  in `websocket-server.ts`; app new `add-project-flow/project-name.ts`, edits in `add-project-flow/model.ts`,
-  `components/add-project-flow.tsx` (the largest edit: a likely conflict spot), `hooks/open-project.ts` and
-  `hooks/use-open-project.ts`; e2e specs and helpers for the extra step.
+- Touches: protocol `messages.ts` and two of its tests; client `daemon-client-core.ts` (`cloneGithubProject` takes
+  `directoryName`) and `daemon-client.test.ts`; server new `project-clone-directory.ts`, small hook in
+  `session.ts`, the flag in `websocket-server.ts`; app new `add-project-flow/project-name.ts` and its test,
+  edits in `add-project-flow/` (`model.ts`, `model.test.ts`, `use-add-project-hosts.ts`,
+  `use-add-project-actions.ts`, `existing-tab.tsx`, `clone-tab.tsx`, `index.tsx`), `hooks/open-project.ts`
+  and `hooks/use-open-project.ts` (since v0.18.2 upstream replaced the wizard with a tabbed sheet, so Name
+  is an optional input on the Existing and Clone tabs instead of an extra step).
 - Compatibility: flag `server_info.features.projectGithubCloneDirectoryName`; optional `directoryName` on
   `project.github.clone.request`, validated as one folder name. Without the flag the clone flow is unchanged.
   For an existing folder the step uses the existing `project.rename.request`, so it works on any host. The
@@ -154,7 +156,9 @@ patches refer to them in their `Fork-Change` trailer.
 
 ### F-9: Host icon, shown with the host's color in every host list
 
-- Status: active, ours only
+- Status: upstreamed in v0.18.0 (dropped); [#10702](https://github.com/getpaseo/paseo/pull/10702) adds
+  configurable per-host icons (`Auto` plus 9 icons) stored on `HostAppearance.icon` and renders them in
+  `HostPicker`, `HostChooserModal`, `HostBadge` and Host Settings → Appearance.
 - Requested: 2026-11-10, "patch paseo to support changing host icon as well in the config. in the host
   dropdown, it should render with host's icon and color."; extended the same day, "in the dropdown
   menu of the workspaces, it should also respect the host icon and color, compose the icon with host
@@ -227,17 +231,16 @@ patches refer to them in their `Fork-Change` trailer.
 - Why: moving a project to another machine meant finding its remote URL on the first host and pasting it
   into "Clone from GitHub" on the second. The Add project flow is app UI, which no plugin hook reaches.
 - Patches: `feat(app): clone a project from another connected host` (also carries F-13)
-- Touches: app new `add-project-flow/other-host-projects.ts` and its test; `add-project-flow/model.ts`
-  (an `other-host-projects` page and its opener); `components/add-project-flow.tsx` (the method row,
-  the page's title, placeholder, empty text and rows; a hot spot shared with F-6).
+- Touches: app new `add-project-flow/other-host-projects.ts` and its test, `add-project-flow/other-host-tab.tsx`;
+  `add-project-flow/model.ts` (`other-host` tab and `cloneFromOtherHostQuery`), `add-project-flow/index.tsx`
+  (renders the `Other host` tab when another online host is connected).
 - Compatibility: web UI only; no wire or daemon change, so no feature flag. The list comes from the
   session data the app already holds for every connected host: each git project's remote is taken from
   one of its workspaces (`gitRuntime.remoteUrl`), or else from its `remote:` project key. Projects the
-  target host already has (same project key) are left out. Picking one continues with the existing
-  clone steps, so it needs the target host's `projectGithubClone` feature, like "Clone from GitHub".
-  Shown only when another host is connected. Checked: typecheck, lint and unit tests only; not checked
-  in a browser yet.
-  It needs F-9's `HostIdentityIcon` and the `leading` row slot of `add-project-flow.tsx`.
+  target host already has (same project key) are left out. Picking one clones directly using the tab's
+  optional folder name (F-6) and location, so it needs the target host's `projectGithubClone` feature,
+  like "Clone". Shown only when another host is connected. Checked: typecheck, lint and unit tests only;
+  not checked in a browser yet.
 - Drop when: upstream adds cloning from another host. F-13 goes with it.
 
 ### F-12: Select a question option by clicking anywhere on its row
@@ -535,6 +538,19 @@ patches refer to them in their `Fork-Change` trailer.
 
 One line per rebase onto a new upstream base, newest first.
 
+- 2026-12-02: moved to `v0.18.2`; 15 of 16 patches carried. F-9 is upstreamed
+  ([#10702](https://github.com/getpaseo/paseo/pull/10702)) and dropped; F-18, F-19 and F-20 now use
+  upstream's `HostAppearance.icon`, `IconRow` and `setHostIcon` (F-18 still adopts legacy top-level `icon`
+  fields on import). Conflicts: F-6 and F-11/F-13 (upstream replaced `components/add-project-flow.tsx` with
+  the tabbed `add-project-flow/` sheet in [#10767](https://github.com/getpaseo/paseo/pull/10767), so Name is
+  an optional field on the Existing and Clone tabs and Other host is a 4th tab), F-3/F-4 (upstream's
+  `shownModels` and `HostToolsPage` refactor), F-10/F-14 (`chat` merged settings sections and `encodeImages`
+  dropped from `dispatchComposerAgentMessage`), F-17 (redesigned `host-picker.tsx`, `dispatchDaemonMessage`,
+  and `daemon-client-core.ts` split shared with F-6, F-20 and F-21).
+  [#8529](https://github.com/getpaseo/paseo/pull/8529) is still open. Bumped the `node:22-bookworm-slim`
+  digest in `services/toolchain`. Checked: upstream's format, lint, typecheck (protocol, client, server, app)
+  and all 30 touched unit test files (624 tests) on the whole series. Not checked: `pnpm build` and an
+  upstream client, since this session has no Docker.
 - 2026-11-24: moved to `v0.17.4`; all 16 patches carried, none upstreamed
   ([#8529](https://github.com/getpaseo/paseo/pull/8529) is still open). Conflicts: F-3 (imports only), F-8
   (upstream moved both origin checks into `isDaemonOriginAllowed`, so the patch now hooks that one function
