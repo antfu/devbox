@@ -36,7 +36,7 @@ FROM agent-cli AS pi
 ARG PI_PACKAGES="@mariozechner/pi-coding-agent"
 RUN --mount=type=cache,target=/root/.npm npm install -g ${PI_PACKAGES}
 
-# fx (fx.sh) is one binary from its own release server, not npm. FX_VERSION is a release tag such as v0.0.17;
+# fx (fx.sh) is one binary from its own release server, not npm. FX_VERSION is a release tag such as v0.0.18;
 # CI pins it to the current release like the packages above, and without it the build takes the latest.
 FROM paseo-toolchain AS fx
 ARG FX_VERSION=latest
