@@ -9,7 +9,7 @@
 // traffic (web fetch, remote MCP servers, Codex and Grok logins, updates) still goes direct and fails.
 //
 // Without a proxy, or with FX_GATEWAY_BASE_URL already set, fx runs untouched.
-// Drop this once fx honours HTTPS_PROXY: https://github.com/vercel-labs/fx/pull/1728
+// Drop this once a release ships fx's native HTTPS_PROXY support: https://github.com/vercel-labs/fx/pull/3051
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import process from 'node:process'

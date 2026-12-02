@@ -18,11 +18,10 @@ left out, since the daemon that routes them registers them again.
 
 Fork-Change: F-18
 ---
- .../add-host/internal/pair-link-modal.tsx     |  70 +++++++++++-
- .../src/hosts/host-config-transfer.test.ts    | 106 ++++++++++++++++++
- .../app/src/hosts/host-config-transfer.ts     | 103 +++++++++++++++++
- packages/app/src/hosts/host-icon-store.ts     |  10 ++
- packages/app/src/hosts/import-host-config.ts  |  21 ++++
+ .../add-host/internal/pair-link-modal.tsx     |  70 ++++++++++-
+ .../src/hosts/host-config-transfer.test.ts    | 112 ++++++++++++++++++
+ .../app/src/hosts/host-config-transfer.ts     | 109 +++++++++++++++++
+ packages/app/src/hosts/import-host-config.ts  |  15 +++
  packages/app/src/i18n/resources/ar.ts         |   2 +
  packages/app/src/i18n/resources/en.ts         |  22 ++++
  packages/app/src/i18n/resources/es.ts         |   2 +
@@ -33,9 +32,9 @@ Fork-Change: F-18
  packages/app/src/i18n/resources/ru.ts         |   2 +
  packages/app/src/i18n/resources/zh-CN.ts      |   2 +
  packages/app/src/runtime/host-runtime.ts      |   6 +
- .../settings/host-config-copy-section.tsx     |  84 ++++++++++++++
- .../app/src/screens/settings/host-page.tsx    |   2 +
- 17 files changed, 438 insertions(+), 2 deletions(-)
+ .../settings/host-config-copy-section.tsx     |  77 ++++++++++++
+ .../app/src/screens/settings/host-page.tsx    |   3 +
+ 16 files changed, 428 insertions(+), 2 deletions(-)
  create mode 100644 packages/app/src/hosts/host-config-transfer.test.ts
  create mode 100644 packages/app/src/hosts/host-config-transfer.ts
  create mode 100644 packages/app/src/hosts/import-host-config.ts
@@ -197,10 +196,10 @@ index 02653010ba60f188bd0b9a43a5c365f1d28930b5..b727dfc4e9afbd74f7510f1125134243
      </AdaptiveModalSheet>
 diff --git a/packages/app/src/hosts/host-config-transfer.test.ts b/packages/app/src/hosts/host-config-transfer.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..50478fe47848c0ea85fd9e83b1263787a0eb3f7f
+index 0000000000000000000000000000000000000000..f58f52a2e6ba2c35dfe89f5ba218bd3d8a877de7
 --- /dev/null
 +++ b/packages/app/src/hosts/host-config-transfer.test.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +import { describe, expect, it } from "vitest";
 +import type { HostProfile } from "@/types/host-connection";
 +import { mergeImportedHosts, parseHostConfig, serializeHostConfig } from "./host-config-transfer";
@@ -233,18 +232,24 @@ index 0000000000000000000000000000000000000000..50478fe47848c0ea85fd9e83b1263787
 +    const profile = host("srv_a", {
 +      label: "Laptop",
 +      password: "secret",
-+      appearance: { color: "sky", badgeDisplay: "icon" },
++      appearance: { color: "sky", icon: "laptop", badgeDisplay: "icon" },
 +    });
-+    const [entry] = parseHostConfig(serializeHostConfig([{ profile, icon: "laptop" }])) ?? [];
-+    expect(entry?.icon).toBe("laptop");
++    const [entry] = parseHostConfig(serializeHostConfig([{ profile }])) ?? [];
 +    expect(entry?.profile).toMatchObject({
 +      serverId: "srv_a",
 +      label: "Laptop",
 +      password: "secret",
-+      appearance: { color: "sky", badgeDisplay: "icon" },
++      appearance: { color: "sky", icon: "laptop", badgeDisplay: "icon" },
 +      connections: profile.connections,
 +      preferredConnectionId: profile.preferredConnectionId,
 +    });
++  });
++
++  it("adopts a legacy top-level icon into appearance.icon", () => {
++    const raw = JSON.parse(serializeHostConfig([{ profile: host("srv_a") }]));
++    raw.hosts[0].icon = "laptop";
++    const [entry] = parseHostConfig(JSON.stringify(raw)) ?? [];
++    expect(entry?.profile.appearance.icon).toBe("laptop");
 +  });
 +
 +  it("leaves out routed connections and hosts that have nothing else", () => {
@@ -264,7 +269,7 @@ index 0000000000000000000000000000000000000000..50478fe47848c0ea85fd9e83b1263787
 +    expect(parseHostConfig("{not json")).toBeNull();
 +  });
 +
-+  it("skips invalid hosts and drops unknown icons", () => {
++  it("skips invalid hosts and drops unknown legacy icons", () => {
 +    const text = JSON.stringify({
 +      format: "paseo-host-config",
 +      version: 1,
@@ -309,11 +314,11 @@ index 0000000000000000000000000000000000000000..50478fe47848c0ea85fd9e83b1263787
 +});
 diff --git a/packages/app/src/hosts/host-config-transfer.ts b/packages/app/src/hosts/host-config-transfer.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932a64c316d
+index 0000000000000000000000000000000000000000..8a71427ca898bf1a00479e79186d534772355542
 --- /dev/null
 +++ b/packages/app/src/hosts/host-config-transfer.ts
-@@ -0,0 +1,103 @@
-+import { HOST_ICON_NAMES, type HostIconName } from "@/hosts/host-icons";
+@@ -0,0 +1,109 @@
++import { normalizeDetectedHostIcon } from "@/hosts/appearance";
 +import { type HostProfile, normalizeStoredHostProfile } from "@/types/host-connection";
 +
 +/**
@@ -326,15 +331,10 @@ index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932
 +
 +export interface HostConfigEntry {
 +  profile: HostProfile;
-+  icon?: HostIconName;
-+}
-+
-+function isHostIconName(value: unknown): value is HostIconName {
-+  return typeof value === "string" && (HOST_ICON_NAMES as readonly string[]).includes(value);
 +}
 +
 +/** The host as a host config stores it, or null when it has nothing but routed connections. */
-+function toStoredHost({ profile, icon }: HostConfigEntry): Record<string, unknown> | null {
++function toStoredHost({ profile }: HostConfigEntry): Record<string, unknown> | null {
 +  const connections = profile.connections.filter((connection) => connection.type !== "routed");
 +  if (connections.length === 0) return null;
 +  const preferredConnectionId = connections.some(
@@ -346,10 +346,13 @@ index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932
 +    serverId: profile.serverId,
 +    label: profile.label,
 +    ...(profile.password ? { password: profile.password } : {}),
-+    appearance: { color: profile.appearance.color, badgeDisplay: profile.appearance.badgeDisplay },
++    appearance: {
++      color: profile.appearance.color,
++      ...(profile.appearance.icon ? { icon: profile.appearance.icon } : {}),
++      badgeDisplay: profile.appearance.badgeDisplay,
++    },
 +    connections,
 +    preferredConnectionId,
-+    ...(icon ? { icon } : {}),
 +  };
 +}
 +
@@ -360,7 +363,7 @@ index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932
 +
 +/**
 + * The hosts in a pasted host config, or null when the text is not one (a pairing link, say). A host
-+ * that fails validation is skipped; an unknown icon is dropped.
++ * that fails validation is skipped; an unknown legacy top-level icon is dropped.
 + */
 +export function parseHostConfig(text: string): HostConfigEntry[] | null {
 +  const trimmed = text.trim();
@@ -376,10 +379,18 @@ index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932
 +  if (record.format !== HOST_CONFIG_FORMAT || !Array.isArray(record.hosts)) return null;
 +  return record.hosts.flatMap((host: unknown) => {
 +    if (typeof host !== "object" || host === null) return [];
-+    const { icon, ...stored } = host as Record<string, unknown>;
++    const { icon: legacyIcon, ...stored } = host as Record<string, unknown>;
 +    const profile = normalizeStoredHostProfile(stored);
 +    if (!profile) return [];
-+    return [isHostIconName(icon) ? { profile, icon } : { profile }];
++    if (!profile.appearance.icon && typeof legacyIcon === "string") {
++      const normalized = normalizeDetectedHostIcon(legacyIcon);
++      if (normalized) {
++        return [
++          { profile: { ...profile, appearance: { ...profile.appearance, icon: normalized } } },
++        ];
++      }
++    }
++    return [{ profile }];
 +  });
 +}
 +
@@ -416,35 +427,16 @@ index 0000000000000000000000000000000000000000..0ac927d0d936fb34360ae6050f2d0932
 +  }
 +  return next;
 +}
-diff --git a/packages/app/src/hosts/host-icon-store.ts b/packages/app/src/hosts/host-icon-store.ts
-index 34e60e3fe727b86f05b27ecc0f10a82a3fa7bf6e..9a2a4f6274781eea57068bf09f0341db416f000d 100644
---- a/packages/app/src/hosts/host-icon-store.ts
-+++ b/packages/app/src/hosts/host-icon-store.ts
-@@ -93,3 +93,13 @@ export async function setHostIcon(serverId: string, icon: HostIconName): Promise
-   useHostIconStore.setState((state) => ({ icons: { ...state.icons, [serverId]: icon } }));
-   await saveHostIcons();
- }
-+
-+export function getHostIcons(): Readonly<Record<string, HostIconName>> {
-+  return useHostIconStore.getState().icons;
-+}
-+
-+/** Replaces every saved icon at once, as a pasted or synced host list does. */
-+export async function replaceHostIcons(icons: Record<string, HostIconName>): Promise<void> {
-+  useHostIconStore.setState({ icons });
-+  await saveHostIcons();
-+}
 diff --git a/packages/app/src/hosts/import-host-config.ts b/packages/app/src/hosts/import-host-config.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e412b4235c0261a804ebd4a2fdda0824c37b40fc
+index 0000000000000000000000000000000000000000..7e1cfeba12ea46047851c3dcb997356b0d618e39
 --- /dev/null
 +++ b/packages/app/src/hosts/import-host-config.ts
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,15 @@
 +import { type HostConfigEntry, mergeImportedHosts } from "@/hosts/host-config-transfer";
-+import { getHostIcons, replaceHostIcons } from "@/hosts/host-icon-store";
 +import { getHostRuntimeStore } from "@/runtime/host-runtime";
 +
-+/** Adds the pasted hosts, or updates the saved ones they name, with their icons. */
++/** Adds the pasted hosts, or updates the saved ones they name, with their appearance. */
 +export async function importHostConfig(entries: readonly HostConfigEntry[]): Promise<void> {
 +  const store = getHostRuntimeStore();
 +  const now = new Date().toISOString();
@@ -455,17 +447,12 @@ index 0000000000000000000000000000000000000000..e412b4235c0261a804ebd4a2fdda0824
 +      now,
 +    ),
 +  );
-+  const icons = { ...getHostIcons() };
-+  for (const { profile, icon } of entries) {
-+    if (icon) icons[profile.serverId] = icon;
-+  }
-+  await replaceHostIcons(icons);
 +}
 diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
-index 7d7bcc5f290e67954781e815a2e11183a2704f56..2b6f8c49a416573c4c7ba964806ec83ebef2f395 100644
+index c79683976e1d1fadaece710daa2d30ac46171f80..e00ef590adc72c4088dd7e37cc060ba254b14876 100644
 --- a/packages/app/src/i18n/resources/ar.ts
 +++ b/packages/app/src/i18n/resources/ar.ts
-@@ -1963,6 +1963,7 @@ export const ar: TranslationResources = {
+@@ -2064,6 +2064,7 @@ export const ar: TranslationResources = {
        },
      },
      link: {
@@ -473,7 +460,7 @@ index 7d7bcc5f290e67954781e815a2e11183a2704f56..2b6f8c49a416573c4c7ba964806ec83e
        title: "الصق رابط الاقتران",
        helper: "الصق رابط الاقتران من الخادم الخاص بك.",
        label: "رابط الاقتران",
-@@ -2837,6 +2838,7 @@ export const ar: TranslationResources = {
+@@ -3017,6 +3018,7 @@ export const ar: TranslationResources = {
        },
      },
      host: {
@@ -482,10 +469,10 @@ index 7d7bcc5f290e67954781e815a2e11183a2704f56..2b6f8c49a416573c4c7ba964806ec83e
          guidance: "أزل هذا المضيف ثم أضفه مرة أخرى بكلمة المرور التي يطلبها هذا الخادم.",
        },
 diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
-index db4ed59cc4887e60df4713a6a873d804acf5b5b4..bfd7423efd23499afba64f8ad1f774f55cf40571 100644
+index 34129e97e10b8757444b6fe600ebfe68072bb048..f1344d903fa66d4f372450dd63d0e36970fdfabf 100644
 --- a/packages/app/src/i18n/resources/en.ts
 +++ b/packages/app/src/i18n/resources/en.ts
-@@ -2009,6 +2009,14 @@ export const en = {
+@@ -2111,6 +2111,14 @@ export const en = {
        },
      },
      link: {
@@ -500,7 +487,7 @@ index db4ed59cc4887e60df4713a6a873d804acf5b5b4..bfd7423efd23499afba64f8ad1f774f5
        title: "Paste pairing link",
        helper: "Paste the pairing link from your server.",
        label: "Pairing link",
-@@ -2955,6 +2963,20 @@ export const en = {
+@@ -3137,6 +3145,20 @@ export const en = {
        },
      },
      host: {
@@ -522,10 +509,10 @@ index db4ed59cc4887e60df4713a6a873d804acf5b5b4..bfd7423efd23499afba64f8ad1f774f5
          guidance: "Remove this host and add it again with the password this daemon asks for.",
        },
 diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
-index bee530d8d700f8040f22c773d8108d94986d5f3e..b64110f1e8f124c8bd8129aedd2c2e2e4cc2e6c6 100644
+index 096f90de0a83ad25a1aa6c090be384b33808fdb5..fa0b2cd76cd0f68e95b236b8547cfee482bae085 100644
 --- a/packages/app/src/i18n/resources/es.ts
 +++ b/packages/app/src/i18n/resources/es.ts
-@@ -2011,6 +2011,7 @@ export const es: TranslationResources = {
+@@ -2118,6 +2118,7 @@ export const es: TranslationResources = {
        },
      },
      link: {
@@ -533,7 +520,7 @@ index bee530d8d700f8040f22c773d8108d94986d5f3e..b64110f1e8f124c8bd8129aedd2c2e2e
        title: "Pegar enlace de emparejamiento",
        helper: "Pegue el enlace de emparejamiento de su servidor.",
        label: "Enlace de emparejamiento",
-@@ -2861,6 +2862,7 @@ export const es: TranslationResources = {
+@@ -3049,6 +3050,7 @@ export const es: TranslationResources = {
        },
      },
      host: {
@@ -542,10 +529,10 @@ index bee530d8d700f8040f22c773d8108d94986d5f3e..b64110f1e8f124c8bd8129aedd2c2e2e
          guidance: "Elimina este host y vuelve a añadirlo con la contraseña que pide este daemon.",
        },
 diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
-index ecb20e8abd83e385e57f743944674c50455cd58a..7491da94db5747861826e5316f0ca0585f90a72e 100644
+index dfe9c9dc4a02d26f374c9564013faf092fad58f5..a2d11bb2287b70fca363723d2f0f6db53c06901d 100644
 --- a/packages/app/src/i18n/resources/fr.ts
 +++ b/packages/app/src/i18n/resources/fr.ts
-@@ -2009,6 +2009,7 @@ export const fr: TranslationResources = {
+@@ -2115,6 +2115,7 @@ export const fr: TranslationResources = {
        },
      },
      link: {
@@ -553,7 +540,7 @@ index ecb20e8abd83e385e57f743944674c50455cd58a..7491da94db5747861826e5316f0ca058
        title: "Coller le lien d’association",
        helper: "Collez le lien d’association fourni par votre serveur.",
        label: "Lien d’association",
-@@ -2862,6 +2863,7 @@ export const fr: TranslationResources = {
+@@ -3050,6 +3051,7 @@ export const fr: TranslationResources = {
        },
      },
      host: {
@@ -562,10 +549,10 @@ index ecb20e8abd83e385e57f743944674c50455cd58a..7491da94db5747861826e5316f0ca058
          guidance:
            "Supprimez cet hôte puis ajoutez-le à nouveau avec le mot de passe demandé par ce daemon.",
 diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
-index ae323b5336572889801c056f5b80f8dfc750f6de..1bce757f3aab909e765b271e953174ab50e1f64e 100644
+index 7bde2de9c2f5045d0f8e52f76bc072067ed2124f..74ac82fd0e531e1f616519275b997fabd97ebf1f 100644
 --- a/packages/app/src/i18n/resources/ja.ts
 +++ b/packages/app/src/i18n/resources/ja.ts
-@@ -1982,6 +1982,7 @@ export const ja: TranslationResources = {
+@@ -2084,6 +2084,7 @@ export const ja: TranslationResources = {
        },
      },
      link: {
@@ -573,7 +560,7 @@ index ae323b5336572889801c056f5b80f8dfc750f6de..1bce757f3aab909e765b271e953174ab
        title: "ペアリングリンクを貼り付け",
        helper: "サーバーからのペアリングリンクを貼り付けてください。",
        label: "ペアリングリンク",
-@@ -2828,6 +2829,7 @@ export const ja: TranslationResources = {
+@@ -3010,6 +3011,7 @@ export const ja: TranslationResources = {
        },
      },
      host: {
@@ -582,10 +569,10 @@ index ae323b5336572889801c056f5b80f8dfc750f6de..1bce757f3aab909e765b271e953174ab
          guidance:
            "このホストを削除し、このデーモンが求めるパスワードを入力して追加し直してください。",
 diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
-index 8af587264a82bf4d47f01ef052b97d2d8c3476fd..6b1c70a9e917ad456692a29705554d9d773c807d 100644
+index e917fc44929c3361eda3d165fde0228cd5a3a410..3326d121b397ac0608de6cf2efed459dd60c415d 100644
 --- a/packages/app/src/i18n/resources/ko.ts
 +++ b/packages/app/src/i18n/resources/ko.ts
-@@ -1972,6 +1972,7 @@ export const ko: TranslationResources = {
+@@ -2074,6 +2074,7 @@ export const ko: TranslationResources = {
        },
      },
      link: {
@@ -593,7 +580,7 @@ index 8af587264a82bf4d47f01ef052b97d2d8c3476fd..6b1c70a9e917ad456692a29705554d9d
        title: "페어링 링크 붙여넣기",
        helper: "서버에서 받은 페어링 링크를 붙여넣으세요.",
        label: "페어링 링크",
-@@ -2815,6 +2816,7 @@ export const ko: TranslationResources = {
+@@ -2996,6 +2997,7 @@ export const ko: TranslationResources = {
        },
      },
      host: {
@@ -602,10 +589,10 @@ index 8af587264a82bf4d47f01ef052b97d2d8c3476fd..6b1c70a9e917ad456692a29705554d9d
          guidance: "이 호스트를 제거한 뒤 이 데몬이 요구하는 비밀번호로 다시 추가하세요.",
        },
 diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
-index 31ef4d270479241a12de054c615d906653b0bdc6..11bf86eb2ca18b7ba5a6eb4d0e40479e5b71754a 100644
+index ad8155f509bde6ec6d2f1d9496db51b34db3ca56..ef5337005d7821c29e65febc5a8bb5f1b42ec989 100644
 --- a/packages/app/src/i18n/resources/pt-BR.ts
 +++ b/packages/app/src/i18n/resources/pt-BR.ts
-@@ -1996,6 +1996,7 @@ export const ptBR: TranslationResources = {
+@@ -2102,6 +2102,7 @@ export const ptBR: TranslationResources = {
        },
      },
      link: {
@@ -613,7 +600,7 @@ index 31ef4d270479241a12de054c615d906653b0bdc6..11bf86eb2ca18b7ba5a6eb4d0e40479e
        title: "Colar link de pareamento",
        helper: "Cole o link de pareamento do seu servidor.",
        label: "Link de pareamento",
-@@ -2842,6 +2843,7 @@ export const ptBR: TranslationResources = {
+@@ -3030,6 +3031,7 @@ export const ptBR: TranslationResources = {
        },
      },
      host: {
@@ -622,10 +609,10 @@ index 31ef4d270479241a12de054c615d906653b0bdc6..11bf86eb2ca18b7ba5a6eb4d0e40479e
          guidance: "Remova este host e adicione-o novamente com a senha que este daemon pede.",
        },
 diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
-index e7ab17a74bf06755ffedf28382229331455f2ef9..466181b9ac1e6c4f9f61df3ed2abf66d521319ea 100644
+index 2b065a8690d62afd3e23abaf47852dd612c0e3b0..4b9d113727607eba6eaff71de4be0461ebcea4c3 100644
 --- a/packages/app/src/i18n/resources/ru.ts
 +++ b/packages/app/src/i18n/resources/ru.ts
-@@ -1996,6 +1996,7 @@ export const ru: TranslationResources = {
+@@ -2101,6 +2101,7 @@ export const ru: TranslationResources = {
        },
      },
      link: {
@@ -633,7 +620,7 @@ index e7ab17a74bf06755ffedf28382229331455f2ef9..466181b9ac1e6c4f9f61df3ed2abf66d
        title: "Вставить ссылку для сопряжения",
        helper: "Вставьте ссылку на сопряжение с вашего сервера.",
        label: "Ссылка на сопряжение",
-@@ -2849,6 +2850,7 @@ export const ru: TranslationResources = {
+@@ -3035,6 +3036,7 @@ export const ru: TranslationResources = {
        },
      },
      host: {
@@ -642,10 +629,10 @@ index e7ab17a74bf06755ffedf28382229331455f2ef9..466181b9ac1e6c4f9f61df3ed2abf66d
          guidance:
            "Удалите этот хост и добавьте его снова с паролем, который запрашивает этот демон.",
 diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
-index b3604a39f3b55962e155912351b78eef47ee109f..17e4c4eab9b7a19695b72206f200c5fdfd0657de 100644
+index f95a6016790cdd1951f88aa3417772d951e3fd0d..6c52b1930310583e18b060952c97c7ce5688135b 100644
 --- a/packages/app/src/i18n/resources/zh-CN.ts
 +++ b/packages/app/src/i18n/resources/zh-CN.ts
-@@ -1942,6 +1942,7 @@ export const zhCN: TranslationResources = {
+@@ -2043,6 +2043,7 @@ export const zhCN: TranslationResources = {
        },
      },
      link: {
@@ -653,7 +640,7 @@ index b3604a39f3b55962e155912351b78eef47ee109f..17e4c4eab9b7a19695b72206f200c5fd
        title: "粘贴配对链接",
        helper: "粘贴来自 server 的配对链接。",
        label: "配对链接",
-@@ -2771,6 +2772,7 @@ export const zhCN: TranslationResources = {
+@@ -2950,6 +2951,7 @@ export const zhCN: TranslationResources = {
        },
      },
      host: {
@@ -662,10 +649,10 @@ index b3604a39f3b55962e155912351b78eef47ee109f..17e4c4eab9b7a19695b72206f200c5fd
          guidance: "移除此主机，然后使用此守护进程要求的密码重新添加。",
        },
 diff --git a/packages/app/src/runtime/host-runtime.ts b/packages/app/src/runtime/host-runtime.ts
-index 64f753311e41b6c382e211b8c29c4bcc81a88cc8..fa14f37f6855a048f14b07b863bd2581ef8c7f48 100644
+index ab1ce7dfd9deb171b0cb8206cc569468a7027576..4d2424af4669aae353ff7939b91e0cdbd7816ee8 100644
 --- a/packages/app/src/runtime/host-runtime.ts
 +++ b/packages/app/src/runtime/host-runtime.ts
-@@ -2420,6 +2420,12 @@ export class HostRuntimeStore {
+@@ -2475,6 +2475,12 @@ export class HostRuntimeStore {
      await this.persistHosts();
    }
  
@@ -680,10 +667,10 @@ index 64f753311e41b6c382e211b8c29c4bcc81a88cc8..fa14f37f6855a048f14b07b863bd2581
    }
 diff --git a/packages/app/src/screens/settings/host-config-copy-section.tsx b/packages/app/src/screens/settings/host-config-copy-section.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b765f4fc562efd5698d7c7524c3c8807bcc2ae0
+index 0000000000000000000000000000000000000000..5d878241da1532dcf903e49d548c0fc8e7423c7c
 --- /dev/null
 +++ b/packages/app/src/screens/settings/host-config-copy-section.tsx
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,77 @@
 +import { useCallback } from "react";
 +import { useTranslation } from "react-i18next";
 +import { Text, View } from "react-native";
@@ -692,7 +679,6 @@ index 0000000000000000000000000000000000000000..5b765f4fc562efd5698d7c7524c3c880
 +import { SettingsSection } from "@/components/settings/headings/settings-section";
 +import { useToast } from "@/contexts/toast-context";
 +import { serializeHostConfig } from "@/hosts/host-config-transfer";
-+import { getHostIcons } from "@/hosts/host-icon-store";
 +import { getHostRuntimeStore } from "@/runtime/host-runtime";
 +import { settingsStyles } from "@/styles/settings";
 +import type { HostProfile } from "@/types/host-connection";
@@ -702,13 +688,7 @@ index 0000000000000000000000000000000000000000..5b765f4fc562efd5698d7c7524c3c880
 +  const toast = useToast();
 +  return useCallback(
 +    async (hosts: readonly HostProfile[]) => {
-+      const icons = getHostIcons();
-+      const text = serializeHostConfig(
-+        hosts.map((profile) => {
-+          const icon = icons[profile.serverId];
-+          return icon ? { profile, icon } : { profile };
-+        }),
-+      );
++      const text = serializeHostConfig(hosts.map((profile) => ({ profile })));
 +      try {
 +        await Clipboard.setStringAsync(text);
 +        toast.copied(t("settings.host.configTransfer.copiedLabel"));
@@ -769,22 +749,23 @@ index 0000000000000000000000000000000000000000..5b765f4fc562efd5698d7c7524c3c880
 +  );
 +}
 diff --git a/packages/app/src/screens/settings/host-page.tsx b/packages/app/src/screens/settings/host-page.tsx
-index c77afad09e9cff58b1c0767c94859093337000af..cbe1339ac6477aa7351887f8d69ce9b463de4aea 100644
+index 3e6a914de464a8fd1095b590854209e08082fa2c..c57367287b12c30e5577fb36c837af29d226379f 100644
 --- a/packages/app/src/screens/settings/host-page.tsx
 +++ b/packages/app/src/screens/settings/host-page.tsx
-@@ -54,6 +54,7 @@ import { openProviderSettings } from "@/navigation/settings-navigation";
+@@ -51,6 +51,7 @@ import { ProviderList } from "@/provider-settings";
+ import { openProviderSettings } from "@/navigation/settings-navigation";
  import { HostUsageSection } from "@/usage";
- import { HostAppearanceSection } from "@/screens/settings/host-appearance-section";
- import { SettingsSection } from "@/components/settings/headings/settings-section";
+ import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 +import { HostConfigCopySection } from "@/screens/settings/host-config-copy-section";
  import { useSessionStore } from "@/stores/session-store";
  import { settingsStyles } from "@/styles/settings";
  import type { HostConnection, HostProfile } from "@/types/host-connection";
-@@ -389,6 +390,7 @@ export function HostSettingsPage({
+@@ -410,6 +411,8 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
+       <HostStatusBadges serverId={serverId} />
        <HostConnectionError serverId={serverId} />
  
-       <HostAppearanceSection host={host} />
 +      <HostConfigCopySection host={host} />
- 
++
        {isLocalDaemon ? <LocalDaemonSection /> : null}
  
+       {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}

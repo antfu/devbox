@@ -15,21 +15,21 @@ app polls it every 3 s, only while a picker is open.
 
 Fork-Change: F-17
 ---
- .../app/src/components/hosts/host-picker.tsx  |  13 ++
+ .../app/src/components/hosts/host-picker.tsx  |   9 +
  .../src/components/hosts/host-stats-label.tsx |  45 +++++
  packages/app/src/components/left-sidebar.tsx  |   3 +-
  .../app/src/hosts/host-stats-format.test.ts   |  32 +++
  packages/app/src/hosts/host-stats-format.ts   |  28 +++
  packages/app/src/hosts/use-host-stats.ts      |  26 +++
- .../src/screens/new-workspace/form/index.tsx  |   3 +-
- packages/client/src/daemon-client.ts          |  12 ++
+ .../src/screens/new-workspace/form/index.tsx  |   1 +
+ packages/client/src/daemon-client-core.ts     |  12 ++
  packages/protocol/src/messages.ts             |  28 +++
  .../authorization/operation-permissions.ts    |   2 +
  packages/server/src/server/host-stats.test.ts | 101 ++++++++++
  packages/server/src/server/host-stats.ts      | 182 ++++++++++++++++++
  packages/server/src/server/session.ts         |   8 +
  .../server/src/server/websocket-server.ts     |   2 +
- 14 files changed, 483 insertions(+), 2 deletions(-)
+ 14 files changed, 478 insertions(+), 1 deletion(-)
  create mode 100644 packages/app/src/components/hosts/host-stats-label.tsx
  create mode 100644 packages/app/src/hosts/host-stats-format.test.ts
  create mode 100644 packages/app/src/hosts/host-stats-format.ts
@@ -38,84 +38,74 @@ Fork-Change: F-17
  create mode 100644 packages/server/src/server/host-stats.ts
 
 diff --git a/packages/app/src/components/hosts/host-picker.tsx b/packages/app/src/components/hosts/host-picker.tsx
-index 35bc094aadd53efa94468b3e67da32b421783384..79c44513ff3cf0077297d39260aac519ad3a06c6 100644
+index 9dfd0634ac6b390c10f38bc9fbd5c976999ea4aa..1826c10cb7e6b5d8113cf3203459d09fd1798b05 100644
 --- a/packages/app/src/components/hosts/host-picker.tsx
 +++ b/packages/app/src/components/hosts/host-picker.tsx
-@@ -3,6 +3,7 @@ import { Pressable, View } from "react-native";
- import { Plus, Server, Settings } from "lucide-react-native";
- import { StyleSheet, useUnistyles } from "react-native-unistyles";
- import { HostIdentityIcon } from "@/components/hosts/host-identity-icon";
+@@ -11,6 +11,7 @@ import { Text, View } from "react-native";
+ import { Check, Plus, Server } from "lucide-react-native";
+ import { StyleSheet, withUnistyles } from "react-native-unistyles";
+ import { HostStatusDot } from "@/components/host-status-dot";
 +import { HostStatsLabel } from "@/components/hosts/host-stats-label";
  import { Button } from "@/components/ui/button";
- import { Combobox, ComboboxItem, type ComboboxProps } from "@/components/ui/combobox";
- import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-@@ -63,6 +64,7 @@ export interface HostPickerOptionProps {
+ import { Combobox, type ComboboxProps } from "@/components/ui/combobox";
+ import { PressHighlight } from "@/components/ui/press-highlight";
+@@ -74,6 +75,7 @@ export interface HostPickerOptionProps {
    label: string;
+   appearance: HostAppearance;
    extras?: HostPickerOptionExtras | null;
-   showActiveConnection: boolean;
 +  showHostStats?: boolean;
    selected?: boolean;
    active: boolean;
    onPress: () => void;
-@@ -75,6 +77,7 @@ export function HostPickerOption({
+@@ -85,6 +87,7 @@ export function HostPickerOption({
    label,
+   appearance,
    extras,
-   showActiveConnection,
 +  showHostStats,
    selected,
    active,
    onPress,
-@@ -128,12 +131,17 @@ export function HostPickerOption({
-     theme.colors.foregroundMuted,
-     theme.iconSize.sm,
-   ]);
-+  const statsTrailingSlot = useMemo(
-+    () => (showHostStats ? <HostStatsLabel serverId={serverId} /> : undefined),
-+    [serverId, showHostStats],
-+  );
- 
-   return (
-     <ComboboxItem
-       label={label}
-       description={extras?.description ?? connectionLabel}
-       leadingSlot={leadingSlot}
-+      trailingSlot={statsTrailingSlot}
-       trailingAction={trailingAction}
-       selected={selected}
-       active={active}
-@@ -195,6 +203,8 @@ export interface HostPickerProps {
+@@ -146,6 +149,7 @@ export function HostPickerOption({
+           )}
+         </View>
+         <View style={styles.hostTrailing}>
++          {showHostStats ? <HostStatsLabel serverId={serverId} /> : null}
+           <HostLatencyLabel serverId={serverId} />
+           {selected ? <ThemedCheck size={ICON_SIZE.sm} uniProps={mutedIconMapping} /> : null}
+         </View>
+@@ -274,6 +278,8 @@ export interface HostPickerProps {
    includeEnableBuiltInDaemon?: boolean;
    onEnableBuiltInDaemon?: () => void;
    showActiveConnection?: boolean;
 +  /** Shows each host's CPU and memory on its row, refreshed while the picker is open. */
 +  showHostStats?: boolean;
-   onOpenHostSettings?: (serverId: string) => void;
    searchable?: boolean;
    title?: string;
-@@ -219,6 +229,7 @@ export function HostPicker({
+   desktopPlacement?: ComboboxProps["desktopPlacement"];
+@@ -297,6 +303,7 @@ export function HostPicker({
+   onAddHost,
    includeEnableBuiltInDaemon,
    onEnableBuiltInDaemon,
-   showActiveConnection,
 +  showHostStats,
-   onOpenHostSettings,
    searchable,
    title,
-@@ -305,6 +316,7 @@ export function HostPicker({
+   desktopPlacement = "bottom-start",
+@@ -414,6 +421,7 @@ export function HostPicker({
            label={option.label}
+           appearance={appearance}
            extras={hostOptionExtras?.(option.id) ?? null}
-           showActiveConnection={showActiveConnection === true}
 +          showHostStats={showHostStats}
            selected={selected}
            active={active}
            onPress={onPress}
-@@ -319,6 +331,7 @@ export function HostPicker({
+@@ -428,6 +436,7 @@ export function HostPicker({
+       hostOptionExtras,
        hostOptionTestID,
-       onOpenHostSettings,
-       showActiveConnection,
+       orderedHosts.length,
 +      showHostStats,
-       handleOpenHostSettings,
      ],
    );
+ 
 diff --git a/packages/app/src/components/hosts/host-stats-label.tsx b/packages/app/src/components/hosts/host-stats-label.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..530198aa3d64845c1b7bbff7f27dbfe945a050e9
@@ -168,19 +158,19 @@ index 0000000000000000000000000000000000000000..530198aa3d64845c1b7bbff7f27dbfe9
 +  },
 +}));
 diff --git a/packages/app/src/components/left-sidebar.tsx b/packages/app/src/components/left-sidebar.tsx
-index 55874b0fb1044f03135d763a445a4118105626e5..40a98681567d8e09cc7e1872ec2bacbda908b665 100644
+index 53c3808f9790dc4e495eebbea160282b34e1025f..c5ca2982ebfedb24053e8b105bb58c42e92b6737 100644
 --- a/packages/app/src/components/left-sidebar.tsx
 +++ b/packages/app/src/components/left-sidebar.tsx
-@@ -388,10 +388,11 @@ function SidebarHostPicker({
+@@ -400,10 +400,11 @@ function SidebarHostPicker({
        includeAddHost
        onAddHost={onAddHost}
        showActiveConnection
 +      showHostStats
-       onOpenHostSettings={onOpenHostSettings}
        searchable
+       title={label}
        desktopPlacement="top-start"
--      desktopMinWidth={240}
-+      desktopMinWidth={360}
+-      desktopMinWidth={328}
++      desktopMinWidth={380}
        addHostTestID="sidebar-host-add"
        hostOptionTestID={sidebarHostOptionTestID}
      >
@@ -289,34 +279,30 @@ index 0000000000000000000000000000000000000000..b635ebd13e606c79f8310ef3ecc0eb4b
 +  return isConnected ? (query.data ?? null) : null;
 +}
 diff --git a/packages/app/src/screens/new-workspace/form/index.tsx b/packages/app/src/screens/new-workspace/form/index.tsx
-index d5c055f2635553b6181c9c4856eabdbf9d0db426..f5510b89553b2dc038bc4d569aa2827404b2e0b8 100644
+index 4ec7930b0f3461874edb60dcc828b63ef35bc89d..2e4c998d2453f357ecfa30e596803b69d4a0f7cb 100644
 --- a/packages/app/src/screens/new-workspace/form/index.tsx
 +++ b/packages/app/src/screens/new-workspace/form/index.tsx
-@@ -464,9 +464,10 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
+@@ -490,6 +490,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
        onAddHost={host.onAddHost}
        addHostTestID="new-workspace-host-picker-add-host"
        searchable={false}
 +      showHostStats
        title={t("newWorkspace.fields.host")}
        desktopPlacement="bottom-start"
--      desktopMinWidth={200}
-+      desktopMinWidth={320}
-       hostOptionTestID={hostOptionTestID}
-       hostOptionExtras={hostOptionExtras}
-     >
-diff --git a/packages/client/src/daemon-client.ts b/packages/client/src/daemon-client.ts
-index 212957e9d6b4f372d478509c03c78804c5972a4a..bc2bf47bd44f94ad1d8e1745ec66705443ca80e8 100644
---- a/packages/client/src/daemon-client.ts
-+++ b/packages/client/src/daemon-client.ts
-@@ -123,6 +123,7 @@ import type {
-   ProviderInstallationCheckUpdatesResponseMessage,
+       desktopMinWidth={320}
+diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
+index 0a1e910425653cc9d3fc026cc605025b9c3b46e2..1c1fffc87a6a689ec5f0a7feca5bdf1a033b5395 100644
+--- a/packages/client/src/daemon-client-core.ts
++++ b/packages/client/src/daemon-client-core.ts
+@@ -124,6 +124,7 @@ import type {
    UsageReportEntry,
    DaemonGetStatusResponse,
+   DaemonTailscaleSetResponse,
 +  DaemonGetHostStatsResponse,
    DaemonGetPairingOfferResponse,
    DaemonConfigReloadResponse,
    DiagnosticsResponse,
-@@ -6131,6 +6132,17 @@ export class DaemonClient {
+@@ -6287,6 +6288,17 @@ export class DaemonClientCore {
      });
    }
  
@@ -335,11 +321,11 @@ index 212957e9d6b4f372d478509c03c78804c5972a4a..bc2bf47bd44f94ad1d8e1745ec667054
      this.requireDaemonConfigReloadSupport();
      return this.sendNamespacedCorrelatedSessionRequest({
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 51bd686647e82f2435b9695e385c77294ef65a0d..6f0e5c6eca1f070d523ec602495ce622b30c7c93 100644
+index ba085c3a17246107558b3875347e1919ad907b72..bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -1565,6 +1565,12 @@ export const DaemonGetStatusRequestSchema = z.object({
-   requestId: z.string(),
+@@ -1621,6 +1621,12 @@ export const DaemonGetStatusRequestSchema = z.object({
+   includeProviders: z.boolean().optional(),
  });
  
 +// Gated on features.hostStats.
@@ -351,15 +337,15 @@ index 51bd686647e82f2435b9695e385c77294ef65a0d..6f0e5c6eca1f070d523ec602495ce622
  export const DaemonGetPairingOfferRequestSchema = z.object({
    type: z.literal("daemon.get_pairing_offer.request"),
    requestId: z.string(),
-@@ -3632,6 +3638,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
-   SendAgentMessageRequestSchema,
+@@ -3716,6 +3722,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
    WaitForFinishRequestSchema,
    DaemonGetStatusRequestSchema,
+   DaemonTailscaleSetRequestSchema,
 +  DaemonGetHostStatsRequestSchema,
    DaemonGetPairingOfferRequestSchema,
    DaemonConfigReloadRequestSchema,
    HubManagementDaemonConnectRequestSchema,
-@@ -4236,6 +4243,8 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4347,6 +4354,8 @@ export const ServerInfoStatusPayloadSchema = z
          providerDefaultMode: z.boolean().optional(),
          // COMPAT(worktreeDefaultSetup): added in v0.14.0, remove gate after 2027-05-02.
          worktreeDefaultSetup: z.boolean().optional(),
@@ -368,8 +354,8 @@ index 51bd686647e82f2435b9695e385c77294ef65a0d..6f0e5c6eca1f070d523ec602495ce622
        })
        .optional(),
    })
-@@ -5590,6 +5599,23 @@ export const GetDaemonConfigResponseMessageSchema = z.object({
-     .passthrough(),
+@@ -5727,6 +5736,23 @@ export const DaemonTailscaleSetResponseSchema = z.object({
+   }),
  });
  
 +// CPU and memory of the machine the daemon runs on, or of its container when it runs in one.
@@ -392,15 +378,15 @@ index 51bd686647e82f2435b9695e385c77294ef65a0d..6f0e5c6eca1f070d523ec602495ce622
  export const DaemonGetStatusResponseSchema = z.object({
    type: z.literal("daemon.get_status.response"),
    payload: z
-@@ -7805,6 +7831,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
-   SendAgentMessageResponseMessageSchema,
+@@ -8015,6 +8041,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
    SetVoiceModeResponseMessageSchema,
    DaemonGetStatusResponseSchema,
+   DaemonTailscaleSetResponseSchema,
 +  DaemonGetHostStatsResponseSchema,
    DaemonGetPairingOfferResponseSchema,
    DaemonConfigReloadResponseSchema,
    HubManagementDaemonConnectResponseSchema,
-@@ -8077,6 +8104,7 @@ export type ListProviderFeaturesResponseMessage = z.infer<
+@@ -8288,6 +8315,7 @@ export type ListProviderFeaturesResponseMessage = z.infer<
  >;
  export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
  export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
@@ -409,21 +395,21 @@ index 51bd686647e82f2435b9695e385c77294ef65a0d..6f0e5c6eca1f070d523ec602495ce622
  export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
  export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
 diff --git a/packages/server/src/server/authorization/operation-permissions.ts b/packages/server/src/server/authorization/operation-permissions.ts
-index a0247cc8bd9aa1765cca6af51ff2cc2c52d4bfd4..cb98a10428dc72c852260a22ee4433d50dba5ad1 100644
+index fafc6e877d2b5b2ef73b7880f2e1b15860748503..194f7e11008415ca53115ba113d06614db4ed2ec 100644
 --- a/packages/server/src/server/authorization/operation-permissions.ts
 +++ b/packages/server/src/server/authorization/operation-permissions.ts
-@@ -82,6 +82,7 @@ const INBOUND_PERMISSION = {
-   "daemon.config.reload.request": "daemon.manage",
+@@ -87,6 +87,7 @@ const INBOUND_PERMISSION = {
    "daemon.get_pairing_offer.request": "access.manage",
    "daemon.get_status.request": "daemon.read",
+   "daemon.tailscale.set.request": "daemon.manage",
 +  "daemon.get_host_stats.request": "daemon.read",
    "daemon.update.request": "daemon.manage",
    delete_agent_request: "workspace.write",
    "diagnostics.request": "daemon.read",
-@@ -336,6 +337,7 @@ const OUTBOUND_PERMISSION = {
-   "daemon.config.reload.response": "daemon.manage",
+@@ -348,6 +349,7 @@ const OUTBOUND_PERMISSION = {
    "daemon.get_pairing_offer.response": "access.manage",
    "daemon.get_status.response": "daemon.read",
+   "daemon.tailscale.set.response": "daemon.manage",
 +  "daemon.get_host_stats.response": "daemon.read",
    "daemon.update.progress": "daemon.manage",
    "daemon.update.response": "daemon.manage",
@@ -724,10 +710,10 @@ index 0000000000000000000000000000000000000000..98b19e57738ae62daea0757c14777af9
 +
 +export const readHostStats = createHostStatsReader({ probe: detectHostProbe });
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index f16a66dacbd4232e45c1d447462e0dd3a774f221..194875efdde532f4ebb77efb226d1fd7fec06d92 100644
+index 23e74a53fc062923977b8147b08175a422e0959c..febae7ecc44480e42f2d705628b965609319fbda 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -330,6 +330,7 @@ import { resolveCloneDirectoryName } from "./project-clone-directory.js";
+@@ -332,6 +332,7 @@ import { resolveCloneDirectoryName } from "./project-clone-directory.js";
  import { runGitCommand } from "../utils/run-git-command.js";
  import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
@@ -735,10 +721,10 @@ index f16a66dacbd4232e45c1d447462e0dd3a774f221..194875efdde532f4ebb77efb226d1fd7
  
  type ProviderSubagentManagerEvent = Extract<
    AgentManagerEvent,
-@@ -3362,6 +3363,13 @@ export class Session {
-         return undefined;
-       case "daemon.get_status.request":
-         return this.daemonSession.handleGetStatusRequest(msg);
+@@ -3468,6 +3469,13 @@ export class Session {
+     source?: object,
+   ): Promise<void> | undefined {
+     switch (msg.type) {
 +      case "daemon.get_host_stats.request":
 +        return readHostStats().then((stats) =>
 +          this.emit({
@@ -746,14 +732,14 @@ index f16a66dacbd4232e45c1d447462e0dd3a774f221..194875efdde532f4ebb77efb226d1fd7
 +            payload: { requestId: msg.requestId, ...stats },
 +          }),
 +        );
-       case "daemon.get_pairing_offer.request":
-         return this.daemonSession.handleGetPairingOfferRequest(msg);
-       case "daemon.config.reload.request":
+       case "daemon.get_status.request":
+         return this.daemonSession.handleGetStatusRequest(
+           msg,
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index e1e994ea55eb037f9b4ee809a1465ed2cbea3d3e..0b7d0e7c708bfc9c45c8b7f69f53576d1f6452b4 100644
+index 8e7a018ff52ce1c30908eb7ee87f2401f6287913..447332e262c361a1eac9a57309438ca85e3d9a24 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2288,6 +2288,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2375,6 +2375,8 @@ export class VoiceAssistantWebSocketServer {
          providerDefaultMode: true,
          // COMPAT(worktreeDefaultSetup): added in v0.14.0, remove gate after 2027-05-02.
          worktreeDefaultSetup: true,

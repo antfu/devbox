@@ -25,7 +25,7 @@ Fork-Change: F-10
  .../sidebar/workspace-meta-row/index.tsx      |   6 +-
  .../src/composer/pull-request-actions.test.ts |  77 +++++++
  .../app/src/composer/pull-request-actions.ts  |  33 +++
- .../app/src/composer/pull-request-pills.tsx   | 206 ++++++++++++++++++
+ .../app/src/composer/pull-request-pills.tsx   | 205 ++++++++++++++++++
  .../src/composer/quick-action-prompts.test.ts |  31 +++
  .../app/src/composer/quick-action-prompts.ts  |  68 ++++++
  packages/app/src/git/pr-hint.test.ts          |  13 ++
@@ -44,7 +44,7 @@ Fork-Change: F-10
  packages/app/src/screens/settings-screen.tsx  |   8 +
  .../settings/quick-actions-section.tsx        |  88 ++++++++
  packages/app/src/utils/host-routes.ts         |   1 +
- 23 files changed, 596 insertions(+), 4 deletions(-)
+ 23 files changed, 595 insertions(+), 4 deletions(-)
  create mode 100644 packages/app/src/composer/pull-request-actions.test.ts
  create mode 100644 packages/app/src/composer/pull-request-actions.ts
  create mode 100644 packages/app/src/composer/pull-request-pills.tsx
@@ -53,10 +53,10 @@ Fork-Change: F-10
  create mode 100644 packages/app/src/screens/settings/quick-actions-section.tsx
 
 diff --git a/packages/app/src/components/sidebar-workspace-list.tsx b/packages/app/src/components/sidebar-workspace-list.tsx
-index e700add8f386980f2b5ccf799089cdc79473543d..ae75700d681c5cb2e999abd076c5da21be2e78e6 100644
+index 7bc41eefdfaa28e545611dd6dc773784e251a392..f357580f93dd9994287a020188ebdf9dd3da9803 100644
 --- a/packages/app/src/components/sidebar-workspace-list.tsx
 +++ b/packages/app/src/components/sidebar-workspace-list.tsx
-@@ -350,7 +350,7 @@ export function PrBadge({ hint, style }: { hint: PrHint; style?: StyleProp<ViewS
+@@ -361,7 +361,7 @@ export function PrBadge({ hint, style }: { hint: PrHint; style?: StyleProp<ViewS
        {isHovered ? (
          <ThemedExternalLink size={12} uniProps={foregroundColorMapping} />
        ) : (
@@ -206,10 +206,10 @@ index 0000000000000000000000000000000000000000..6b0413069fcd7072cc97c13586e01bc8
 +}
 diff --git a/packages/app/src/composer/pull-request-pills.tsx b/packages/app/src/composer/pull-request-pills.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2c9f55610747fd79e3c754c76efd5abaee3adc27
+index 0000000000000000000000000000000000000000..e15f6aedffabad1c444199f27d788aa16307be84
 --- /dev/null
 +++ b/packages/app/src/composer/pull-request-pills.tsx
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,205 @@
 +import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 +import { useTranslation } from "react-i18next";
 +import { Text } from "react-native";
@@ -315,7 +315,6 @@ index 0000000000000000000000000000000000000000..2c9f55610747fd79e3c754c76efd5aba
 +          agentId,
 +          text,
 +          attachments: [],
-+          encodeImages: async () => undefined,
 +          submission: createMessageSubmissionWriter(serverId),
 +        });
 +      } catch (error) {
@@ -627,10 +626,10 @@ index 4de297f26cf0b85d66c9c13001c091f1819665d6..b66e57085914395df3bce9bdea7992c8
    return <Icon size={size} strokeWidth={strokeWidth} uniProps={color} />;
  }
 diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
-index b6e8a754d7482ecee67cc685884016bea38f45c1..6af50aa6756bc815a68be69395c85746b3d90764 100644
+index 80bda263d8f44e2fe6ab6549c6f22bd0f23d9adc..82f29b486c2f468fac78a902e299e0dbc84a4bd9 100644
 --- a/packages/app/src/i18n/resources/ar.ts
 +++ b/packages/app/src/i18n/resources/ar.ts
-@@ -1033,6 +1033,7 @@ export const ar: TranslationResources = {
+@@ -1080,6 +1080,7 @@ export const ar: TranslationResources = {
          failedOpen: "فشل في فتح مساحة العمل",
        },
        pr: {
@@ -638,7 +637,7 @@ index b6e8a754d7482ecee67cc685884016bea38f45c1..6af50aa6756bc815a68be69395c85746
          actions: {
            viewPullRequest: "عرض",
            openOn: "فتح على {{brand}}",
-@@ -2377,7 +2378,9 @@ export const ar: TranslationResources = {
+@@ -2478,7 +2479,9 @@ export const ar: TranslationResources = {
        editProject: "تحرير{{projectName}}",
      },
      groupInfo: "حول{{title}}",
@@ -646,13 +645,13 @@ index b6e8a754d7482ecee67cc685884016bea38f45c1..6af50aa6756bc815a68be69395c85746
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "عام",
+       hosts: "المضيفون",
        chat: "الدردشة",
-       appearance: "مظهر",
 diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
-index 6290afeb72d89611770d578171a7576d916fc56a..44c15725d9e732bca8c4a3073129a095a25fd2f1 100644
+index 205324889e5ee98ce9c9a0eb92214c17752e38e7..3fe769ea119210e84d375250612b1e729e4ffe0f 100644
 --- a/packages/app/src/i18n/resources/en.ts
 +++ b/packages/app/src/i18n/resources/en.ts
-@@ -1044,6 +1044,22 @@ export const en = {
+@@ -1091,6 +1091,22 @@ export const en = {
          failedOpen: "Failed to open workspace",
        },
        pr: {
@@ -675,7 +674,7 @@ index 6290afeb72d89611770d578171a7576d916fc56a..44c15725d9e732bca8c4a3073129a095
          actions: {
            viewPullRequest: "View",
            openOn: "Open on {{brand}}",
-@@ -2370,7 +2386,14 @@ export const en = {
+@@ -2472,7 +2488,14 @@ export const en = {
        editProject: "Edit {{projectName}}",
      },
      groupInfo: "About {{title}}",
@@ -688,13 +687,13 @@ index 6290afeb72d89611770d578171a7576d916fc56a..44c15725d9e732bca8c4a3073129a095
      sections: {
 +      quickActions: "Quick actions",
        general: "General",
+       hosts: "Hosts",
        chat: "Chat",
-       appearance: "Appearance",
 diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
-index 0a85305a01c7a89afecc0d545328ac47bfe993aa..6b8d98e9cafc3ea2bbd91a60cc5bdcd72b05a087 100644
+index 7b82f4a7ae7580dfaf37d59be413a87725043d1e..b4cf26a6fbac2179d75bbe948e374aebf0b161b3 100644
 --- a/packages/app/src/i18n/resources/es.ts
 +++ b/packages/app/src/i18n/resources/es.ts
-@@ -1067,6 +1067,7 @@ export const es: TranslationResources = {
+@@ -1114,6 +1114,7 @@ export const es: TranslationResources = {
          failedOpen: "No se pudo abrir el espacio de trabajo",
        },
        pr: {
@@ -702,7 +701,7 @@ index 0a85305a01c7a89afecc0d545328ac47bfe993aa..6b8d98e9cafc3ea2bbd91a60cc5bdcd7
          actions: {
            viewPullRequest: "Ver",
            openOn: "Abrir en {{brand}}",
-@@ -2391,7 +2392,9 @@ export const es: TranslationResources = {
+@@ -2498,7 +2499,9 @@ export const es: TranslationResources = {
        editProject: "Editar{{projectName}}",
      },
      groupInfo: "Acerca de{{title}}",
@@ -710,13 +709,13 @@ index 0a85305a01c7a89afecc0d545328ac47bfe993aa..6b8d98e9cafc3ea2bbd91a60cc5bdcd7
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "General",
+       hosts: "Hosts",
        chat: "Chat",
-       appearance: "Apariencia",
 diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
-index bf0aa527864798d9a75fb554bc386a0c2cc0eb46..aac9621ea5908f5108584ac861e848bce2d52529 100644
+index c65f9c5caa05929e7ebd51685e026ecb32ed886c..90813e6ff4295c0a2d7cc7edcc853a808f4ebe5d 100644
 --- a/packages/app/src/i18n/resources/fr.ts
 +++ b/packages/app/src/i18n/resources/fr.ts
-@@ -1059,6 +1059,7 @@ export const fr: TranslationResources = {
+@@ -1106,6 +1106,7 @@ export const fr: TranslationResources = {
          failedOpen: "Impossible d’ouvrir l’espace de travail",
        },
        pr: {
@@ -724,7 +723,7 @@ index bf0aa527864798d9a75fb554bc386a0c2cc0eb46..aac9621ea5908f5108584ac861e848bc
          actions: {
            viewPullRequest: "Voir",
            openOn: "Ouvrir sur {{brand}}",
-@@ -2391,7 +2392,9 @@ export const fr: TranslationResources = {
+@@ -2497,7 +2498,9 @@ export const fr: TranslationResources = {
        editProject: "Modifier {{projectName}}",
      },
      groupInfo: "À propos de {{title}}",
@@ -732,13 +731,13 @@ index bf0aa527864798d9a75fb554bc386a0c2cc0eb46..aac9621ea5908f5108584ac861e848bc
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "Général",
+       hosts: "Hôtes",
        chat: "Discussion",
-       appearance: "Apparence",
 diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
-index 2030f6288ba3bce626968857673caf42bf473e2a..5ef6c60b2a3373c03aa560cdfd27a3a6e3fe31fa 100644
+index e5aa80605ec029e4c605e3b47e3c29d2d28bb893..70e86c202253d8f47fc6b7ec9e98d86c1224d82a 100644
 --- a/packages/app/src/i18n/resources/ja.ts
 +++ b/packages/app/src/i18n/resources/ja.ts
-@@ -1047,6 +1047,7 @@ export const ja: TranslationResources = {
+@@ -1094,6 +1094,7 @@ export const ja: TranslationResources = {
          failedOpen: "ワークスペースを開けませんでした",
        },
        pr: {
@@ -746,7 +745,7 @@ index 2030f6288ba3bce626968857673caf42bf473e2a..5ef6c60b2a3373c03aa560cdfd27a3a6
          actions: {
            viewPullRequest: "表示",
            openOn: "{{brand}}で開く",
-@@ -2365,7 +2366,9 @@ export const ja: TranslationResources = {
+@@ -2467,7 +2468,9 @@ export const ja: TranslationResources = {
        editProject: "{{projectName}}を編集",
      },
      groupInfo: "{{title}}について",
@@ -754,13 +753,13 @@ index 2030f6288ba3bce626968857673caf42bf473e2a..5ef6c60b2a3373c03aa560cdfd27a3a6
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "一般",
+       hosts: "ホスト",
        chat: "チャット",
-       appearance: "外観",
 diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
-index 810ec1f5a1a52b5ff9b774aa6f55c0508aea3911..8f6fe50270caefae6efa5ba5d8b6079407f76156 100644
+index 576163fb5742b224c266a47e6bee40fb618b56ac..7244f935fe19b41043df736b5eaf8b4138fed842 100644
 --- a/packages/app/src/i18n/resources/ko.ts
 +++ b/packages/app/src/i18n/resources/ko.ts
-@@ -1040,6 +1040,7 @@ export const ko: TranslationResources = {
+@@ -1087,6 +1087,7 @@ export const ko: TranslationResources = {
          failedOpen: "워크스페이스를 열지 못했습니다",
        },
        pr: {
@@ -768,7 +767,7 @@ index 810ec1f5a1a52b5ff9b774aa6f55c0508aea3911..8f6fe50270caefae6efa5ba5d8b60794
          actions: {
            viewPullRequest: "보기",
            openOn: "{{brand}}에서 열기",
-@@ -2352,7 +2353,9 @@ export const ko: TranslationResources = {
+@@ -2454,7 +2455,9 @@ export const ko: TranslationResources = {
        editProject: "{{projectName}} 편집",
      },
      groupInfo: "{{title}} 정보",
@@ -776,13 +775,13 @@ index 810ec1f5a1a52b5ff9b774aa6f55c0508aea3911..8f6fe50270caefae6efa5ba5d8b60794
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "일반",
+       hosts: "호스트",
        chat: "채팅",
-       appearance: "모양",
 diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
-index d34db490cde1f6e331257eeb9ac3690883180093..f0de40da5ef0313b64c1171120bd7203a8a067a4 100644
+index ecea192830984d88f6c64bd22a75ab104f8193fd..9a25988314500bf81bbc9719170d25c10d633279 100644
 --- a/packages/app/src/i18n/resources/pt-BR.ts
 +++ b/packages/app/src/i18n/resources/pt-BR.ts
-@@ -1057,6 +1057,7 @@ export const ptBR: TranslationResources = {
+@@ -1104,6 +1104,7 @@ export const ptBR: TranslationResources = {
          failedOpen: "Falha ao abrir workspace",
        },
        pr: {
@@ -790,7 +789,7 @@ index d34db490cde1f6e331257eeb9ac3690883180093..f0de40da5ef0313b64c1171120bd7203
          actions: {
            viewPullRequest: "Ver",
            openOn: "Abrir no {{brand}}",
-@@ -2376,7 +2377,9 @@ export const ptBR: TranslationResources = {
+@@ -2482,7 +2483,9 @@ export const ptBR: TranslationResources = {
        editProject: "Editar {{projectName}}",
      },
      groupInfo: "Sobre {{title}}",
@@ -798,13 +797,13 @@ index d34db490cde1f6e331257eeb9ac3690883180093..f0de40da5ef0313b64c1171120bd7203
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "Geral",
+       hosts: "Hosts",
        chat: "Chat",
-       appearance: "Aparência",
 diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
-index 6bdafe8263129997c22544323d73eae2eff8a3bb..3dae4e2fa9657cc0c60766990d6beca5f64c34e6 100644
+index cf525cbb96c12de889b20054e903e559e379d23b..94cd56825a35c5bf0a54970dc14a3b7cc70b7fca 100644
 --- a/packages/app/src/i18n/resources/ru.ts
 +++ b/packages/app/src/i18n/resources/ru.ts
-@@ -1052,6 +1052,7 @@ export const ru: TranslationResources = {
+@@ -1099,6 +1099,7 @@ export const ru: TranslationResources = {
          failedOpen: "Не удалось открыть рабочее пространство",
        },
        pr: {
@@ -812,7 +811,7 @@ index 6bdafe8263129997c22544323d73eae2eff8a3bb..3dae4e2fa9657cc0c60766990d6beca5
          actions: {
            viewPullRequest: "Просмотреть",
            openOn: "Открыть на {{brand}}",
-@@ -2378,7 +2379,9 @@ export const ru: TranslationResources = {
+@@ -2483,7 +2484,9 @@ export const ru: TranslationResources = {
        editProject: "Изменить {{projectName}}",
      },
      groupInfo: "О разделе «{{title}}»",
@@ -820,13 +819,13 @@ index 6bdafe8263129997c22544323d73eae2eff8a3bb..3dae4e2fa9657cc0c60766990d6beca5
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "Основные",
+       hosts: "Хосты",
        chat: "Чат",
-       appearance: "Оформление",
 diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
-index 89d71cba0eef363828be73773bde9926dcfbb8e1..d74f1046d3b53edae3d17411c6a4e15e57bceba1 100644
+index 377b755060bae21150f38cfb49b1819401d51af9..4f925a6783bad0001821599d1edfc301a7f07cfc 100644
 --- a/packages/app/src/i18n/resources/zh-CN.ts
 +++ b/packages/app/src/i18n/resources/zh-CN.ts
-@@ -1025,6 +1025,7 @@ export const zhCN: TranslationResources = {
+@@ -1072,6 +1072,7 @@ export const zhCN: TranslationResources = {
          failedOpen: "打开 workspace 失败",
        },
        pr: {
@@ -834,7 +833,7 @@ index 89d71cba0eef363828be73773bde9926dcfbb8e1..d74f1046d3b53edae3d17411c6a4e15e
          actions: {
            viewPullRequest: "查看",
            openOn: "在 {{brand}} 上打开",
-@@ -2318,7 +2319,9 @@ export const zhCN: TranslationResources = {
+@@ -2419,7 +2420,9 @@ export const zhCN: TranslationResources = {
        editProject: "编辑 {{projectName}}",
      },
      groupInfo: "关于 {{title}}",
@@ -842,8 +841,8 @@ index 89d71cba0eef363828be73773bde9926dcfbb8e1..d74f1046d3b53edae3d17411c6a4e15e
      sections: {
 +      quickActions: en.settings.sections.quickActions,
        general: "通用",
+       hosts: "主机",
        chat: "聊天",
-       appearance: "外观",
 diff --git a/packages/app/src/panels/agent-tracks.tsx b/packages/app/src/panels/agent-tracks.tsx
 index c4abe7a3fd30d8517fa4663f82ad5f616c4257f1..90e893a4ee142ff95003c0455996ecb33b987855 100644
 --- a/packages/app/src/panels/agent-tracks.tsx
@@ -865,18 +864,18 @@ index c4abe7a3fd30d8517fa4663f82ad5f616c4257f1..90e893a4ee142ff95003c0455996ecb3
    );
  });
 diff --git a/packages/app/src/screens/settings-screen.tsx b/packages/app/src/screens/settings-screen.tsx
-index 7cce8746ba6c1e1505c58b1d23b571b29d721043..7df01393f384c193a39f8558b0e24dee6f2c878d 100644
+index cb685e387b94da315b7a2c8ebacbf4577e7613a5..fd0d7cbe17f7b2ec6184a00baf94c8f4b29bd8fc 100644
 --- a/packages/app/src/screens/settings-screen.tsx
 +++ b/packages/app/src/screens/settings-screen.tsx
-@@ -39,6 +39,7 @@ import {
-   Globe,
+@@ -33,6 +33,7 @@ import {
+   Blocks,
    PanelLeft,
    MessageSquare,
 +  Zap,
    ChevronRight,
- } from "lucide-react-native";
- import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
-@@ -51,6 +52,7 @@ import { AppearanceSection } from "@/screens/settings/appearance/appearance-sect
+   Layers,
+   Laptop,
+@@ -47,6 +48,7 @@ import { AppearanceSection } from "@/screens/settings/appearance/appearance-sect
  import { OpenLocationSection } from "@/screens/settings/open-location/open-location-section";
  import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
  import { ChatSection } from "@/screens/settings/chat/chat-section";
@@ -884,10 +883,10 @@ index 7cce8746ba6c1e1505c58b1d23b571b29d721043..7df01393f384c193a39f8558b0e24dee
  import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
  import { SendingSection } from "@/screens/settings/general/sending-section";
  import {
-@@ -175,6 +177,12 @@ const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
+@@ -173,6 +175,12 @@ const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
      Content: SidebarNavSection,
    },
-   { id: "chat", labelKey: "settings.sections.chat", icon: MessageSquare, Content: ChatSection },
+   { id: "chat", labelKey: "settings.sections.chatAndPanes", icon: MessageSquare },
 +  {
 +    id: "quick-actions",
 +    labelKey: "settings.sections.quickActions",
@@ -895,8 +894,8 @@ index 7cce8746ba6c1e1505c58b1d23b571b29d721043..7df01393f384c193a39f8558b0e24dee
 +    Content: QuickActionsSection,
 +  },
    {
-     id: "terminal",
-     labelKey: "settings.sections.terminal",
+     id: "shortcuts",
+     labelKey: "settings.sections.shortcuts",
 diff --git a/packages/app/src/screens/settings/quick-actions-section.tsx b/packages/app/src/screens/settings/quick-actions-section.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..261f8ee839ddbb521f0bac1814b3aabab8c12834
@@ -992,14 +991,14 @@ index 0000000000000000000000000000000000000000..261f8ee839ddbb521f0bac1814b3aaba
 +  },
 +}));
 diff --git a/packages/app/src/utils/host-routes.ts b/packages/app/src/utils/host-routes.ts
-index 14db64125d09fccaf2c3b607164933910a849120..2654dee0c84625f947a165913ec5cb0bcfa95696 100644
+index 7741a554405f8a369aca8528e8c02f02640640fc..2298681a3644aaa7c8bbb4f435070fbbc2f95ce0 100644
 --- a/packages/app/src/utils/host-routes.ts
 +++ b/packages/app/src/utils/host-routes.ts
-@@ -494,6 +494,7 @@ export const SETTINGS_SECTION_SLUGS = [
+@@ -495,6 +495,7 @@ export const SETTINGS_SECTION_SLUGS = [
    "appearance",
    "sidebar",
    "chat",
 +  "quick-actions",
-   "terminal",
-   "browser",
-   "editor",
+   "shortcuts",
+   "notifications",
+   "about",

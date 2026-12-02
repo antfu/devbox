@@ -22,7 +22,7 @@ Fork-Change: F-16
  create mode 100644 packages/app/src/composer/send-behavior-switch.tsx
 
 diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
-index 5a495cd4703831f8cc1b6f65232f151001e4f495..450de7dee4c309438b9c309baa8acc982ef88088 100644
+index 9cd636fccc1ed9ccfe1d615943d7a5f0dfe7c020..91d39c4b42a7dd105adbfe52f32ebb8944c33f52 100644
 --- a/packages/app/src/composer/index.tsx
 +++ b/packages/app/src/composer/index.tsx
 @@ -132,6 +132,7 @@ import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
@@ -33,7 +33,7 @@ index 5a495cd4703831f8cc1b6f65232f151001e4f495..450de7dee4c309438b9c309baa8acc98
  import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
  import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
  import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
-@@ -2245,6 +2246,16 @@ function ComposerContentImpl({
+@@ -2272,6 +2273,16 @@ function ComposerContentImpl({
        controlSizing,
      ],
    );
@@ -50,7 +50,7 @@ index 5a495cd4703831f8cc1b6f65232f151001e4f495..450de7dee4c309438b9c309baa8acc98
  
    const hasGithubAttachment = useMemo(
      () =>
-@@ -2640,7 +2651,7 @@ function ComposerContentImpl({
+@@ -2667,7 +2678,7 @@ function ComposerContentImpl({
                    autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
                    disabled={isSubmitLoading}
                    leftContent={leftContent}
