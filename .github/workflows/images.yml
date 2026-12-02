@@ -58,13 +58,18 @@ jobs:
           pnpm exec tsx src/cli.ts paseo prepare
 
       # Pins each agent CLI stage of services/dev-base/Dockerfile to its packages' current versions, so a
-      # stage's cache holds until one of them has a new release.
-      - name: Resolve the agent CLI versions
+      # stage's cache holds until one of them has a new release. Also resolves the latest Orca and T3 Code
+      # server releases for their service images.
+      - name: Resolve the agent CLI and server versions
         run: |
+          orca_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/stablyai/orca/releases/latest)"
+          t3_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/pingdotgg/t3code/releases/latest)"
           {
             echo 'AGENT_CLI_ARGS<<EOF'
             pnpm exec tsx src/cli.ts images agent-cli-args
             echo EOF
+            echo "ORCA_VERSION=${orca_url##*/}"
+            echo "T3CODE_VERSION=${t3_url##*/}"
           } >> "$GITHUB_ENV"
 
       - uses: docker/setup-buildx-action@v4
@@ -126,3 +131,33 @@ jobs:
             ${{ env.IMAGE }}/paseo:${{ env.TAG }}
             ${{ env.IMAGE }}/paseo:latest
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+      - name: Orca
+        uses: docker/build-push-action@v7
+        with:
+          context: services/orca
+          platforms: linux/arm64
+          push: true
+          build-contexts: dev-base=docker-image://${{ env.IMAGE }}/dev-base:${{ env.TAG }}
+          build-args: ORCA_VERSION=${{ env.ORCA_VERSION }}
+          tags: |
+            ${{ env.IMAGE }}/orca:${{ env.TAG }}
+            ${{ env.IMAGE }}/orca:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}/orca:cache
+          cache-to: type=registry,ref=${{ env.IMAGE }}/orca:cache,mode=max
+
+      - name: T3 Code
+        uses: docker/build-push-action@v7
+        with:
+          context: services/t3code
+          platforms: linux/arm64
+          push: true
+          build-contexts: dev-base=docker-image://${{ env.IMAGE }}/dev-base:${{ env.TAG }}
+          build-args: T3CODE_VERSION=${{ env.T3CODE_VERSION }}
+          tags: |
+            ${{ env.IMAGE }}/t3code:${{ env.TAG }}
+            ${{ env.IMAGE }}/t3code:latest
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=registry,ref=${{ env.IMAGE }}/t3code:cache
+          cache-to: type=registry,ref=${{ env.IMAGE }}/t3code:cache,mode=max
