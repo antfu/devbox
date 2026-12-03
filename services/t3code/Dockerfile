@@ -26,4 +26,11 @@ RUN set -eu; \
   /usr/local/bin/t3 --version
 
 COPY --chmod=755 t3code-entrypoint.sh /usr/local/bin/t3code-entrypoint.sh
+
+EXPOSE 3773
+
+# Override paseo-base's healthcheck (which probes port 6767 /api/health).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD curl -fsS --noproxy '*' --max-time 3 -o /dev/null "http://127.0.0.1:${T3CODE_PORT:-3773}/api/auth/session"
+
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/t3code-entrypoint.sh"]

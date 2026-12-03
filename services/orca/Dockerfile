@@ -22,4 +22,13 @@ RUN set -eu; \
   ln -sf /opt/orca-server/bin/orca-ide /usr/local/bin/orca
 
 COPY --chmod=755 orca-entrypoint.sh /usr/local/bin/orca-entrypoint.sh
+
+EXPOSE 6770
+
+# Override paseo-base's healthcheck (which probes port 6767 /api/health).
+# `orcad` is a WebSocket server that answers plain HTTP requests with 404, so any non-5xx HTTP response on
+# ORCA_PORT proves the server is listening and serving.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD code="$(curl -s --noproxy '*' --max-time 3 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${ORCA_PORT:-6770}/")" && [ "$code" -gt 0 ] && [ "$code" -lt 500 ]
+
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/orca-entrypoint.sh"]
