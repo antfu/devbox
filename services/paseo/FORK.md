@@ -584,6 +584,35 @@ patches refer to them in their `Fork-Change` trailer.
 - Drop when: `fx acp` advertises its skills in `available_commands_update` on both `session/new` and
   `session/load` (or upstream Paseo's `fx-provider` ships equivalent discovery).
 
+### F-25: Publish a worktree task before its file checkout
+
+- Status: active, ours only
+- Requested: 2026-12-03, "when creating new task with new worktree on a grant git repo, it take long time and
+  often get time out"; "creating the task first and then init the worktree/agent"; "can the new worktree
+  creating be faster? like shallow or something?"; "we should increase the timeout"; "Git command timed out
+  after 30000ms: git status --porcelain --untracked-files=normal"
+- Why: task creation waits for `git worktree add` to write every file, and any git command that does not set
+  its own deadline dies at 30s. On a large repository over virtiofs that is both the wait and the failure.
+  Neither a plugin nor host config can change the creation journal or the git runner. A shallow worktree is
+  the wrong speedup: `git worktree add` already shares the repository's objects, and dropping history would
+  break blame, log, and diff for every client.
+- Patches: `feat(server): publish a worktree task before its file checkout`
+- Touches: server new `utils/git-command-budget.ts`, `utils/worktree-file-checkout.ts` and its test,
+  `creation/workspace-ready-preview.ts`; hooks in `utils/run-git-command.ts` (default deadline 180s),
+  `utils/worktree.ts` (`git worktree add --no-checkout`, parallel checkout, 600s deadline),
+  `utils/checkout-git.ts` (skip status and shortstat while files are still being written),
+  `server/worktree-core.ts`, `server/paseo-worktree-service.ts`, `server/worktree-session.ts`,
+  `server/creation/index.ts`, `server/session.ts`, `server/agent/create-agent/create.ts`.
+- Compatibility: no wire or feature-flag change. Subscribers still get `workspace_ready`; it is emitted once
+  the worktree is linked, before files are written, and the committed snapshot that follows is a newer
+  revision. The create RPC still returns only after the files exist and, when one was requested, the agent
+  has started, so upstream apps and the CLI that only read the response get a usable directory. `git status`
+  during that checkout reports clean instead of every file deleted. Default git deadline is 180s; worktree
+  add and the file checkout are 600s. Checked: upstream format, lint, server typecheck, and unit tests
+  (`creation/index.test.ts` 12 tests, `worktree-file-checkout.test.ts` 2 tests). Not checked: `pnpm build`
+  or an upstream client, since this session has no Docker.
+- Drop when: upstream publishes the workspace before worktree file checkout and raises the git status deadline.
+
 ## Sync log
 
 One line per rebase onto a new upstream base, newest first.

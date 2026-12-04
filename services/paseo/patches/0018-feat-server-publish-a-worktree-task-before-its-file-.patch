@@ -1,0 +1,718 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Anthony Fu (via agent)" <reg-github-bot@antfu.me>
+Date: Thu, 3 Dec 2026 07:01:55 +0000
+Subject: [PATCH] feat(server): publish a worktree task before its file
+ checkout
+
+Creating a task on a large repository waits on git status and worktree checkout, then fails at the 30s git deadline. Link the worktree, publish the task, and check files out afterwards with parallel workers and no working-tree fsync. Raise the default git deadline to 180s and the checkout deadline to 600s.
+
+A shallow worktree is the wrong speedup: the worktree already shares the repository's objects, and dropping history would break blame, log, and diff for every client.
+
+Fork-Change: F-25
+---
+ .../src/server/agent/create-agent/create.ts   |  3 +
+ .../server/src/server/creation/index.test.ts  | 30 +++++++
+ packages/server/src/server/creation/index.ts  | 36 ++++++++-
+ .../creation/workspace-ready-preview.ts       | 19 +++++
+ .../src/server/paseo-worktree-service.ts      | 35 ++++++++-
+ packages/server/src/server/session.ts         | 34 +++++---
+ packages/server/src/server/worktree-core.ts   | 13 ++++
+ .../server/src/server/worktree-session.ts     | 78 +++++++++++--------
+ packages/server/src/utils/checkout-git.ts     |  5 ++
+ .../server/src/utils/git-command-budget.ts    | 22 ++++++
+ packages/server/src/utils/run-git-command.ts  |  3 +-
+ .../src/utils/worktree-file-checkout.test.ts  | 61 +++++++++++++++
+ .../src/utils/worktree-file-checkout.ts       | 49 ++++++++++++
+ packages/server/src/utils/worktree.ts         | 29 ++++++-
+ 14 files changed, 366 insertions(+), 51 deletions(-)
+ create mode 100644 packages/server/src/server/creation/workspace-ready-preview.ts
+ create mode 100644 packages/server/src/utils/git-command-budget.ts
+ create mode 100644 packages/server/src/utils/worktree-file-checkout.test.ts
+ create mode 100644 packages/server/src/utils/worktree-file-checkout.ts
+
+diff --git a/packages/server/src/server/agent/create-agent/create.ts b/packages/server/src/server/agent/create-agent/create.ts
+index d7f6a49d1243c304867ced7d6d5afc8d7d735a5e..dbf284599ae7b72da7be706d72eb9c930bb9d72d 100644
+--- a/packages/server/src/server/agent/create-agent/create.ts
++++ b/packages/server/src/server/agent/create-agent/create.ts
+@@ -28,6 +28,7 @@ import {
+ } from "./intent.js";
+ import type { ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
+ import { foldFeatureValues, type LegacyFeatureValues } from "../option-controls.js";
++import { waitForWorktreeFileCheckout } from "../../../utils/worktree-file-checkout.js";
+ 
+ /** How a workspace this creation makes inherits its creator's visibility. */
+ interface McpWorkspaceIntent {
+@@ -180,6 +181,8 @@ export async function createAgentCommand(
+       ? await resolveSessionCreateAgent(dependencies, input)
+       : await resolveMcpCreateAgent(dependencies, input);
+ 
++  // A task can be published before its worktree files exist. Do not start the provider on an empty tree.
++  await waitForWorktreeFileCheckout(resolved.config.cwd);
+   const snapshot = await dependencies.agentManager.createAgent(
+     resolved.config,
+     input.kind === "session" ? input.agentId : undefined,
+diff --git a/packages/server/src/server/creation/index.test.ts b/packages/server/src/server/creation/index.test.ts
+index a165110ef8873185a76fba3ba95ecf39ac71ff42..54caf13ff7984dc3eddc5ebe50ac97783ec6dede 100644
+--- a/packages/server/src/server/creation/index.test.ts
++++ b/packages/server/src/server/creation/index.test.ts
+@@ -10,6 +10,7 @@ import type {
+   WorkspaceDescriptorPayload,
+ } from "@getpaseo/protocol/messages";
+ import { CreationService, type CreationInput } from "./index.js";
++import { previewWorkspaceReady } from "./workspace-ready-preview.js";
+ 
+ const silentLogger = pino({ level: "silent" });
+ const directories: string[] = [];
+@@ -120,6 +121,35 @@ test("workspace readiness is observable before provider startup and duplicate re
+   expect(f.calls).toEqual(["workspace", "agent", "prompt"]);
+ });
+ 
++test("a workspace can be previewed before provision finishes, and the committed snapshot stays newer", async () => {
++  const f = await fixture();
++  const linked = deferred();
++  const release = deferred();
++  f.input.provision = async () => {
++    f.calls.push("workspace");
++    previewWorkspaceReady(workspace);
++    linked.resolve();
++    await release.promise;
++    return { workspace, setupSkippedReason: "still setting up" };
++  };
++  const creation = f.service.create(f.input, f.observe);
++  await linked.promise;
++  expect(f.updates.map((snapshot) => snapshot.phase)).toEqual(["accepted", "workspace_ready"]);
++  expect(f.updates[1]).toMatchObject({ revision: 1, workspace });
++  expect(f.calls).toEqual(["workspace"]);
++  release.resolve();
++  f.provider.resolve();
++  await expect(creation).resolves.toMatchObject({
++    phase: "completed",
++    setupSkippedReason: "still setting up",
++  });
++  expect(
++    f.updates
++      .filter((snapshot) => snapshot.phase === "workspace_ready")
++      .map((snapshot) => snapshot.revision),
++  ).toEqual([1, 2]);
++});
++
+ test("a failed agent startup retries only that stage with the reserved IDs", async () => {
+   const f = await fixture();
+   let attempts = 0;
+diff --git a/packages/server/src/server/creation/index.ts b/packages/server/src/server/creation/index.ts
+index e0b28b8069a49bc66561f56ac36c1df23368c2bd..abf4b2a4b9e668d259a3bc13a4871eb7b95461c5 100644
+--- a/packages/server/src/server/creation/index.ts
++++ b/packages/server/src/server/creation/index.ts
+@@ -10,6 +10,7 @@ import {
+   type WorkspaceDescriptorPayload,
+ } from "@getpaseo/protocol/messages";
+ import { writeFileAtomic } from "../atomic-file.js";
++import { runWithWorkspaceReadyPreview } from "./workspace-ready-preview.js";
+ import { generateWorkspaceId } from "../workspace-registry-model.js";
+ 
+ type Observer = (snapshot: CreationSnapshot) => void;
+@@ -148,6 +149,35 @@ export class CreationService {
+     }
+   }
+ 
++  private async provisionWorkspace(
++    identity: string,
++    record: Record,
++    provision: NonNullable<CreationInput["provision"]>,
++  ): Promise<{ workspace: WorkspaceDescriptorPayload; setupSkippedReason?: string }> {
++    let previewed = false;
++    const provisioned = await runWithWorkspaceReadyPreview(
++      (ready) => {
++        previewed = true;
++        const previewSnapshot: CreationSnapshot = {
++          ...record.snapshot,
++          phase: "workspace_ready",
++          workspace: ready,
++          workspaceId: ready.id,
++          revision: record.snapshot.revision + 1,
++          error: null,
++        };
++        for (const observer of this.observers.get(identity) ?? [])
++          this.notify(observer, previewSnapshot);
++      },
++      () => provision(record.snapshot.workspaceId!),
++    );
++    // The preview is not persisted. Bump the in-memory revision so the committed snapshot is newer.
++    if (previewed) {
++      record.snapshot = { ...record.snapshot, revision: record.snapshot.revision + 1 };
++    }
++    return provisioned;
++  }
++
+   private async run(
+     identity: string,
+     record: Record,
+@@ -157,8 +187,10 @@ export class CreationService {
+       if (input.provision && !record.snapshot.workspace) {
+         record.inFlight = "workspace";
+         await this.write(identity, record);
+-        const { workspace, setupSkippedReason } = await input.provision(
+-          record.snapshot.workspaceId!,
++        const { workspace, setupSkippedReason } = await this.provisionWorkspace(
++          identity,
++          record,
++          input.provision,
+         );
+         record.inFlight = null;
+         await this.publish(identity, record, {
+diff --git a/packages/server/src/server/creation/workspace-ready-preview.ts b/packages/server/src/server/creation/workspace-ready-preview.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b6806a7bda944a5e53a194bea9ec9348f20d5e4
+--- /dev/null
++++ b/packages/server/src/server/creation/workspace-ready-preview.ts
+@@ -0,0 +1,19 @@
++import { AsyncLocalStorage } from "node:async_hooks";
++import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
++
++const preview = new AsyncLocalStorage<(workspace: WorkspaceDescriptorPayload) => void>();
++
++/**
++ * Lets worktree provisioning tell observers the workspace exists before the slow file checkout.
++ * The creation journal still commits `workspace_ready` only after provision returns.
++ */
++export function runWithWorkspaceReadyPreview<T>(
++  announce: (workspace: WorkspaceDescriptorPayload) => void,
++  operation: () => Promise<T>,
++): Promise<T> {
++  return preview.run(announce, operation);
++}
++
++export function previewWorkspaceReady(workspace: WorkspaceDescriptorPayload): void {
++  preview.getStore()?.(workspace);
++}
+diff --git a/packages/server/src/server/paseo-worktree-service.ts b/packages/server/src/server/paseo-worktree-service.ts
+index 9a40e3ffaa4a59f576fdd63c5c9d3c75672876ea..2d861a3a8509dc7f23acdb5969ac0332147e4b2e 100644
+--- a/packages/server/src/server/paseo-worktree-service.ts
++++ b/packages/server/src/server/paseo-worktree-service.ts
+@@ -31,6 +31,10 @@ import { resolveFirstAgentPromptTitle } from "./agent/create-agent-title.js";
+ import { buildAgentBranchNameSeed } from "./agent/prompt-attachments.js";
+ import type { FirstAgentContext } from "@getpaseo/protocol/messages";
+ import { runWithGitCommandPriority } from "../utils/run-git-command.js";
++import {
++  populateLinkedWorktree,
++  trackWorktreeFileCheckout,
++} from "../utils/worktree-file-checkout.js";
+ 
+ export interface CreatePaseoWorktreeInput extends CreateWorktreeCoreInput {
+   workspaceId?: string;
+@@ -39,6 +43,8 @@ export interface CreatePaseoWorktreeInput extends CreateWorktreeCoreInput {
+   metadata?: Record<string, JsonValue>;
+   background?: boolean;
+   callerWorkspaceId?: string;
++  /** Fired once the workspace record exists, before working-tree files are written. */
++  onWorkspaceLinked?: (result: CreatePaseoWorktreeResult) => Promise<void>;
+ }
+ 
+ export interface CreatePaseoWorktreeResult {
+@@ -84,7 +90,7 @@ async function createPaseoWorktreeWithPriority(
+   deps: CreatePaseoWorktreeDeps,
+ ): Promise<CreatePaseoWorktreeResult> {
+   const workspaceCwdPlan = await planWorkspaceCwdForWorktree(input.cwd, deps.workspaceGitService);
+-  const createdWorktree = await createWorktreeCore(input, deps);
++  const createdWorktree = await createWorktreeCore({ ...input, deferFileCheckout: true }, deps);
+   try {
+     if (createdWorktree.created) {
+       await deps.lifecycle?.wait("worktree.create.after", {
+@@ -130,13 +136,38 @@ async function createPaseoWorktreeWithPriority(
+ 
+     deps.github.invalidate({ cwd: createdWorktree.worktree.worktreePath });
+ 
+-    return {
++    const linked = {
+       worktree: createdWorktree.worktree,
+       intent: createdWorktree.intent,
+       workspace,
+       repoRoot: createdWorktree.repoRoot,
+       created: createdWorktree.created,
+     };
++    // Mark the checkout pending before publishing so status reads do not scan an empty worktree.
++    // The task is visible while files are written; the returned workspace has those files.
++    let beginCheckout = () => {};
++    let cancelCheckout = (_error: unknown) => {};
++    let checkout = Promise.resolve();
++    if (createdWorktree.fileCheckoutDeferred) {
++      const gate = new Promise<void>((start, reject) => {
++        beginCheckout = start;
++        cancelCheckout = reject;
++      });
++      checkout = trackWorktreeFileCheckout(
++        createdWorktree.worktree.worktreePath,
++        gate.then(() => populateLinkedWorktree(createdWorktree.worktree.worktreePath)),
++      );
++    }
++    try {
++      await input.onWorkspaceLinked?.(linked);
++    } catch (error) {
++      cancelCheckout(error);
++      await checkout.catch(() => undefined);
++      throw error;
++    }
++    beginCheckout();
++    await checkout;
++    return linked;
+   } catch (error) {
+     if (!createdWorktree.created) {
+       throw error;
+diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
+index 8f8dcd3cc9015006946e97add813e09d8403da8e..fcb64bcf446556841fb07548b77a0c5acf4c146c 100644
+--- a/packages/server/src/server/session.ts
++++ b/packages/server/src/server/session.ts
+@@ -289,6 +289,7 @@ import {
+   type CreatePaseoWorktreeInput,
+   type CreatePaseoWorktreeResult,
+ } from "./paseo-worktree-service.js";
++import { previewWorkspaceReady } from "./creation/workspace-ready-preview.js";
+ import { WorkspaceAutoName } from "./workspace-auto-name.js";
+ import {
+   createPaseoWorktreeWorkflow as createWorktreeWorkflow,
+@@ -6930,16 +6931,29 @@ export class Session {
+       resolveDefaultBranch?: (repoRoot: string) => Promise<string>;
+     },
+   ): Promise<CreatePaseoWorktreeResult> {
+-    const result = await createPaseoWorktree(input, {
+-      lifecycle: this.pluginRuntime,
+-      worktreeManagers: this.pluginRuntime,
+-      github: this.github,
+-      ...(options?.resolveDefaultBranch
+-        ? { resolveDefaultBranch: options.resolveDefaultBranch }
+-        : {}),
+-      workspaceGitService: this.workspaceGitService,
+-      workspaceProvisioning: this.workspaceProvisioning,
+-    });
++    const result = await createPaseoWorktree(
++      {
++        ...input,
++        onWorkspaceLinked: async (linked) => {
++          const descriptor = await this.describeCreatedWorktreeWorkspace(linked);
++          await this.emitCreatedWorkspaceUpdate(
++            descriptor,
++            input.firstAgentContext ? "running" : undefined,
++          );
++          previewWorkspaceReady(descriptor);
++        },
++      },
++      {
++        lifecycle: this.pluginRuntime,
++        worktreeManagers: this.pluginRuntime,
++        github: this.github,
++        ...(options?.resolveDefaultBranch
++          ? { resolveDefaultBranch: options.resolveDefaultBranch }
++          : {}),
++        workspaceGitService: this.workspaceGitService,
++        workspaceProvisioning: this.workspaceProvisioning,
++      },
++    );
+     void Promise.all([
+       this.gitMutation.notifyGitMutation(input.cwd, "create-worktree"),
+       this.gitMutation.notifyGitMutation(result.worktree.worktreePath, "create-worktree"),
+diff --git a/packages/server/src/server/worktree-core.ts b/packages/server/src/server/worktree-core.ts
+index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6cc6cd7f68 100644
+--- a/packages/server/src/server/worktree-core.ts
++++ b/packages/server/src/server/worktree-core.ts
+@@ -44,6 +44,8 @@ export interface CreateWorktreeCoreInput {
+   firstAgentContext?: FirstAgentContext;
+   paseoHome?: string;
+   worktreesRoot?: string;
++  /** Link the git worktree and leave working-tree files for the caller to populate. */
++  deferFileCheckout?: boolean;
+ }
+ 
+ export interface CreateWorktreeCoreDeps {
+@@ -66,6 +68,8 @@ export interface CreateWorktreeCoreResult {
+   untrustedSource?: UntrustedWorkspaceSource;
+   repoRoot: string;
+   created: boolean;
++  /** True when `git worktree add --no-checkout` ran and files still need `populateLinkedWorktree`. */
++  fileCheckoutDeferred: boolean;
+ }
+ 
+ export async function createWorktreeCore(
+@@ -196,6 +200,7 @@ async function createWorktreeAtRepositoryRoot(
+       preparedBranchOff,
+       paseoHome: input.paseoHome,
+       worktreesRoot: input.worktreesRoot,
++      deferFileCheckout: input.deferFileCheckout,
+     }));
+   if (untrustedSource) {
+     await setPaseoWorktreeUntrustedSource(createdWorktree.worktreePath, untrustedSource);
+@@ -206,9 +211,17 @@ async function createWorktreeAtRepositoryRoot(
+     untrustedSource,
+     repoRoot,
+     created: true,
++    fileCheckoutDeferred: isFileCheckoutDeferred(managedWorktree, input.deferFileCheckout),
+   };
+ }
+ 
++function isFileCheckoutDeferred(
++  managedWorktree: CreatedWorktree | null,
++  deferFileCheckout: boolean | undefined,
++): boolean {
++  return managedWorktree === null && deferFileCheckout === true;
++}
++
+ async function tryCreateWithWorktreeManager(options: {
+   repoRoot: string;
+   transformed: PluginWorktreeCreateRequest;
+diff --git a/packages/server/src/server/worktree-session.ts b/packages/server/src/server/worktree-session.ts
+index 72b6323fbf73e280dde9ec6964074b17a70eea96..de88fc4ac5e02f9e8c7fbdb5bac47ee12cc93c6b 100644
+--- a/packages/server/src/server/worktree-session.ts
++++ b/packages/server/src/server/worktree-session.ts
+@@ -36,6 +36,7 @@ import type {
+ } from "./paseo-worktree-service.js";
+ import type { ArchiveDependencies } from "./workspace-archive-service.js";
+ import { toWorktreeWireError } from "./worktree-errors.js";
++import { waitForWorktreeFileCheckout } from "../utils/worktree-file-checkout.js";
+ import {
+   archiveCommand,
+   createPaseoWorktreeCommand,
+@@ -382,38 +383,51 @@ export async function createPaseoWorktreeWorkflow(
+   }
+ 
+   setTimeout(() => {
+-    if (input.firstAgentContext) {
+-      dependencies.autoNameWorkspaceBranchForFirstAgent({
+-        workspace,
+-        firstAgentContext: input.firstAgentContext,
+-      });
+-    }
+-    void dependencies.warmWorkspaceGitData(workspace).catch((error) => {
+-      dependencies.sessionLogger.warn(
+-        { err: error, workspaceId: workspace.workspaceId },
+-        "Failed to warm workspace git data after creating worktree",
+-      );
+-    });
+-    const runSetup = (signal: AbortSignal) =>
+-      runWorktreeSetupInBackground(
+-        dependencies,
+-        {
+-          requestCwd: input.cwd,
+-          repoRoot: createdWorktree.repoRoot,
+-          workspaceId: workspace.workspaceId,
+-          worktree: createdWorktree.worktree,
+-          shouldBootstrap: createdWorktree.created,
+-          slug,
+-          worktreePath: createdWorktree.worktree.worktreePath,
+-          workspaceCwd: workspace.cwd,
+-        },
+-        signal,
+-      );
+-    if (dependencies.startWorkspaceSetup) {
+-      dependencies.startWorkspaceSetup(workspace.workspaceId, runSetup);
+-    } else {
+-      void runSetup(new AbortController().signal);
+-    }
++    // Setup and git warming read the working tree. Wait until the deferred checkout has written it.
++    void waitForWorktreeFileCheckout(createdWorktree.worktree.worktreePath).then(
++      () => {
++        if (input.firstAgentContext) {
++          dependencies.autoNameWorkspaceBranchForFirstAgent({
++            workspace,
++            firstAgentContext: input.firstAgentContext,
++          });
++        }
++        void dependencies.warmWorkspaceGitData(workspace).catch((error) => {
++          dependencies.sessionLogger.warn(
++            { err: error, workspaceId: workspace.workspaceId },
++            "Failed to warm workspace git data after creating worktree",
++          );
++        });
++        const runSetup = (signal: AbortSignal) =>
++          runWorktreeSetupInBackground(
++            dependencies,
++            {
++              requestCwd: input.cwd,
++              repoRoot: createdWorktree.repoRoot,
++              workspaceId: workspace.workspaceId,
++              worktree: createdWorktree.worktree,
++              shouldBootstrap: createdWorktree.created,
++              slug,
++              worktreePath: createdWorktree.worktree.worktreePath,
++              workspaceCwd: workspace.cwd,
++            },
++            signal,
++          );
++        if (dependencies.startWorkspaceSetup) {
++          dependencies.startWorkspaceSetup(workspace.workspaceId, runSetup);
++        } else {
++          void runSetup(new AbortController().signal);
++        }
++        return undefined;
++      },
++      (error) => {
++        dependencies.sessionLogger.warn(
++          { err: error, workspaceId: workspace.workspaceId },
++          "Skipped worktree setup because file checkout failed",
++        );
++        return undefined;
++      },
++    );
+   }, 0);
+ 
+   return createdWorktree;
+diff --git a/packages/server/src/utils/checkout-git.ts b/packages/server/src/utils/checkout-git.ts
+index c711e0207bb12c2472fffc856ff1807fa383cdd2..305b4d8761ae6cc396cb660087f8c1b11bf3f3c6 100644
+--- a/packages/server/src/utils/checkout-git.ts
++++ b/packages/server/src/utils/checkout-git.ts
+@@ -60,6 +60,7 @@ import {
+   rebindPaseoWorktreeChangeRequestHint,
+   setPaseoWorktreeBaseRef,
+ } from "./worktree-metadata.js";
++import { isWorktreeFileCheckoutPending } from "./worktree-file-checkout.js";
+ const READ_ONLY_GIT_ENV = {
+   GIT_OPTIONAL_LOCKS: "0",
+   LC_ALL: "C",
+@@ -1471,6 +1472,9 @@ function resolveOperationBaseRef(input: {
+ // Untracked files count whatever `status.showUntrackedFiles` says: archive warns from this before
+ // it removes a worktree, and a file nobody added yet is still work to lose.
+ async function isWorkingTreeDirty(cwd: string, context?: CheckoutContext): Promise<boolean> {
++  // A deferred worktree checkout has an empty working tree. Scanning it reports every file deleted
++  // and is the command that times out on a large repository.
++  if (isWorktreeFileCheckoutPending(cwd)) return false;
+   const { stdout } = await getRunGitCommand(context)(
+     ["status", "--porcelain", "--untracked-files=normal"],
+     {
+@@ -3336,6 +3340,7 @@ export async function getCheckoutShortstat(
+   context?: CheckoutContext,
+   options?: CheckoutReadCacheOptions,
+ ): Promise<CheckoutShortstat | null> {
++  if (isWorktreeFileCheckoutPending(cwd)) return null;
+   return getOrLoadCheckoutShortstat(cwd, context, options);
+ }
+ 
+diff --git a/packages/server/src/utils/git-command-budget.ts b/packages/server/src/utils/git-command-budget.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1051c368402e89f5fc383a5ce75ed5a1b7b7fe86
+--- /dev/null
++++ b/packages/server/src/utils/git-command-budget.ts
+@@ -0,0 +1,22 @@
++/**
++ * Git deadlines for large repositories. A full `git status` or worktree checkout on virtiofs
++ * regularly exceeds the old 30s default; killing it fails task creation.
++ */
++export const GIT_COMMAND_TIMEOUT_MS = 180_000;
++
++/** `git worktree add` and the working-tree populate that follows a deferred checkout. */
++export const GIT_WORKTREE_CHECKOUT_TIMEOUT_MS = 600_000;
++
++/**
++ * Parallel checkout, and no fsync of working-tree files. Objects already live in the shared
++ * repository; fsync of every checked-out file dominates on virtiofs. `checkout.workers=0` is
++ * "one worker per core".
++ */
++export const FAST_CHECKOUT_CONFIG_ARGS = [
++  "-c",
++  "checkout.workers=0",
++  "-c",
++  "checkout.thresholdForParallelism=100",
++  "-c",
++  "core.fsync=",
++] as const;
+diff --git a/packages/server/src/utils/run-git-command.ts b/packages/server/src/utils/run-git-command.ts
+index b6d54ce25d3e248a4ddde9080b3acc0f5e5bb552..d08e3191612c2594f1c65be4cb36308737ece384 100644
+--- a/packages/server/src/utils/run-git-command.ts
++++ b/packages/server/src/utils/run-git-command.ts
+@@ -16,6 +16,7 @@ import {
+   readSafeBareRepositorySupport,
+   resolveGitDiscovery,
+ } from "./git-repository-discovery.js";
++import { GIT_COMMAND_TIMEOUT_MS } from "./git-command-budget.js";
+ import { spawnProcess } from "./spawn.js";
+ import {
+   GitProcessScheduler,
+@@ -24,7 +25,7 @@ import {
+   type GitProcessPolicy,
+ } from "./git-process-scheduler.js";
+ 
+-const DEFAULT_TIMEOUT_MS = 30_000;
++const DEFAULT_TIMEOUT_MS = GIT_COMMAND_TIMEOUT_MS;
+ export const DEFAULT_MAX_OUTPUT_BYTES = 20 * 1024 * 1024; // 20MB
+ const DEFAULT_STDERR_LIMIT = 2048;
+ 
+diff --git a/packages/server/src/utils/worktree-file-checkout.test.ts b/packages/server/src/utils/worktree-file-checkout.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6257bbfe73223990e0341c39af25ecb6a773f700
+--- /dev/null
++++ b/packages/server/src/utils/worktree-file-checkout.test.ts
+@@ -0,0 +1,61 @@
++import { execFileSync } from "node:child_process";
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { afterEach, expect, test } from "vitest";
++import {
++  isWorktreeFileCheckoutPending,
++  populateLinkedWorktree,
++  trackWorktreeFileCheckout,
++  waitForWorktreeFileCheckout,
++} from "./worktree-file-checkout.js";
++
++const directories: string[] = [];
++afterEach(() => {
++  for (const directory of directories.splice(0))
++    rmSync(directory, { recursive: true, force: true });
++});
++
++function git(cwd: string, args: string[]): string {
++  return execFileSync("git", args, { cwd, encoding: "utf8" });
++}
++
++test("populating a linked worktree writes files and clears the pending checkout", async () => {
++  const root = mkdtempSync(join(tmpdir(), "worktree-checkout-"));
++  directories.push(root);
++  const repo = join(root, "repo");
++  const worktreePath = join(root, "feature");
++  git(root, ["init", "-q", "-b", "main", repo]);
++  git(repo, ["config", "user.email", "test@example.com"]);
++  git(repo, ["config", "user.name", "Test"]);
++  execFileSync("sh", ["-c", "echo hello > README.md"], { cwd: repo });
++  git(repo, ["add", "README.md"]);
++  git(repo, ["commit", "-qm", "init"]);
++  git(repo, [
++    "worktree",
++    "add",
++    "--no-checkout",
++    worktreePath,
++    "-b",
++    "feature",
++    "--no-track",
++    "HEAD",
++  ]);
++  expect(git(worktreePath, ["ls-files"])).toBe("");
++
++  const checkout = trackWorktreeFileCheckout(worktreePath, populateLinkedWorktree(worktreePath));
++  expect(isWorktreeFileCheckoutPending(worktreePath)).toBe(true);
++  expect(isWorktreeFileCheckoutPending(join(worktreePath, "src"))).toBe(true);
++  await checkout;
++  expect(isWorktreeFileCheckoutPending(worktreePath)).toBe(false);
++  expect(git(worktreePath, ["status", "--porcelain"])).toBe("");
++  expect(git(worktreePath, ["ls-files"])).toContain("README.md");
++  await expect(waitForWorktreeFileCheckout(worktreePath)).resolves.toBeUndefined();
++});
++
++test("waiting on a directory that is not checking out resolves immediately", async () => {
++  await expect(
++    waitForWorktreeFileCheckout("/tmp/not-a-worktree-checkout"),
++  ).resolves.toBeUndefined();
++  expect(isWorktreeFileCheckoutPending("/tmp/not-a-worktree-checkout")).toBe(false);
++});
+diff --git a/packages/server/src/utils/worktree-file-checkout.ts b/packages/server/src/utils/worktree-file-checkout.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..af960121606f16e39b40975b735ce4ac06c857cf
+--- /dev/null
++++ b/packages/server/src/utils/worktree-file-checkout.ts
+@@ -0,0 +1,49 @@
++import { resolve, sep } from "node:path";
++import {
++  FAST_CHECKOUT_CONFIG_ARGS,
++  GIT_WORKTREE_CHECKOUT_TIMEOUT_MS,
++} from "./git-command-budget.js";
++import { runGitCommand } from "./run-git-command.js";
++
++const pending = new Map<string, Promise<void>>();
++
++/**
++ * Fill a worktree created with `git worktree add --no-checkout`. `read-tree -u` uses the parallel
++ * checkout settings; a plain `checkout-index` does not, and `restore` leaves the index dirty.
++ */
++export function populateLinkedWorktree(worktreePath: string): Promise<void> {
++  return runGitCommand([...FAST_CHECKOUT_CONFIG_ARGS, "read-tree", "-u", "--reset", "HEAD"], {
++    cwd: worktreePath,
++    timeout: GIT_WORKTREE_CHECKOUT_TIMEOUT_MS,
++  }).then(() => undefined);
++}
++
++/** Remember an in-flight populate so status reads and agent start can wait or skip it. */
++export function trackWorktreeFileCheckout(
++  worktreePath: string,
++  checkout: Promise<void>,
++): Promise<void> {
++  const key = resolve(worktreePath);
++  const tracked = checkout.finally(() => {
++    if (pending.get(key) === tracked) pending.delete(key);
++  });
++  pending.set(key, tracked);
++  return tracked;
++}
++
++export function isWorktreeFileCheckoutPending(cwd: string): boolean {
++  const resolved = resolve(cwd);
++  for (const path of pending.keys()) {
++    if (resolved === path || resolved.startsWith(`${path}${sep}`)) return true;
++  }
++  return false;
++}
++
++/** Resolves immediately when this directory is not waiting on a deferred worktree checkout. */
++export function waitForWorktreeFileCheckout(cwd: string): Promise<void> {
++  const resolved = resolve(cwd);
++  for (const [path, checkout] of pending) {
++    if (resolved === path || resolved.startsWith(`${path}${sep}`)) return checkout;
++  }
++  return Promise.resolve();
++}
+diff --git a/packages/server/src/utils/worktree.ts b/packages/server/src/utils/worktree.ts
+index f29a5395c73d2741424b6f583f2a7f440bfdde27..1c515c40ac943008cf984433b0855f3930443ea5 100644
+--- a/packages/server/src/utils/worktree.ts
++++ b/packages/server/src/utils/worktree.ts
+@@ -37,6 +37,10 @@ import {
+   writePaseoWorktreeRuntimeMetadata,
+ } from "./worktree-metadata.js";
+ import { runWithRepositoryRoot } from "./git-repository-discovery.js";
++import {
++  FAST_CHECKOUT_CONFIG_ARGS,
++  GIT_WORKTREE_CHECKOUT_TIMEOUT_MS,
++} from "./git-command-budget.js";
+ import { runGitCommand, type RunGitCommand } from "./run-git-command.js";
+ import { getCurrentBranch, resolveRepositoryDefaultBranch } from "./checkout-git.js";
+ import { spawnProcess } from "./spawn.js";
+@@ -314,6 +318,11 @@ export interface CreateWorktreeOptions {
+   paseoHome?: string;
+   worktreesRoot?: string;
+   worktreePath?: string;
++  /**
++   * Link the worktree and return before writing working-tree files. The caller populates files
++   * with `populateLinkedWorktree` so a task can be published first.
++   */
++  deferFileCheckout?: boolean;
+ }
+ 
+ export class BranchAlreadyCheckedOutError extends Error {
+@@ -1893,6 +1902,7 @@ async function createWorktreeAtRepositoryRoot({
+   paseoHome,
+   worktreesRoot,
+   worktreePath: explicitWorktreePath,
++  deferFileCheckout,
+ }: CreateWorktreeOptions): Promise<
+   Omit<CreatedWorktree, "branchName"> & { branchName: string | null }
+ > {
+@@ -1920,10 +1930,21 @@ async function createWorktreeAtRepositoryRoot({
+     await mkdir(dirname(worktreePath), { recursive: true });
+ 
+     // Primitive owner for `git worktree add`; callers route through createWorktreeCore.
+-    await runGitCommand(["worktree", "add", worktreePath, ...sourcePlan.addArguments], {
+-      cwd,
+-      timeout: 120_000,
+-    });
++    // `--no-checkout` only creates the git link. File checkout is the slow part on a large repo.
++    await runGitCommand(
++      [
++        ...FAST_CHECKOUT_CONFIG_ARGS,
++        "worktree",
++        "add",
++        ...(deferFileCheckout ? ["--no-checkout"] : []),
++        worktreePath,
++        ...sourcePlan.addArguments,
++      ],
++      {
++        cwd,
++        timeout: GIT_WORKTREE_CHECKOUT_TIMEOUT_MS,
++      },
++    );
+     worktreePath = await normalizePathForOwnership(worktreePath);
+ 
+     if (sourcePlan.branchName) {
