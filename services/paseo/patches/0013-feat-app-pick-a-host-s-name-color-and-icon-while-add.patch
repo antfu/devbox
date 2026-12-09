@@ -16,32 +16,32 @@ connects; left empty, the host keeps its own name and the default look.
 
 Fork-Change: F-19
 ---
- .../internal/add-host-identity-fields.tsx     | 103 ++++++++++++++++++
- .../add-host/internal/add-host-modal.tsx      |  12 ++
- packages/app/src/i18n/resources/ar.ts         |   1 +
- packages/app/src/i18n/resources/en.ts         |   3 +
- packages/app/src/i18n/resources/es.ts         |   1 +
- packages/app/src/i18n/resources/fr.ts         |   1 +
- packages/app/src/i18n/resources/ja.ts         |   1 +
- packages/app/src/i18n/resources/ko.ts         |   1 +
- packages/app/src/i18n/resources/pt-BR.ts      |   1 +
- packages/app/src/i18n/resources/ru.ts         |   1 +
- packages/app/src/i18n/resources/zh-CN.ts      |   1 +
- .../settings/host-appearance-section.tsx      |  10 +-
- 12 files changed, 134 insertions(+), 2 deletions(-)
+ .../internal/add-host-identity-fields.tsx     | 88 +++++++++++++++++++
+ .../add-host/internal/add-host-modal.tsx      | 11 +++
+ packages/app/src/i18n/resources/ar.ts         |  1 +
+ packages/app/src/i18n/resources/en.ts         |  3 +
+ packages/app/src/i18n/resources/es.ts         |  1 +
+ packages/app/src/i18n/resources/fr.ts         |  1 +
+ packages/app/src/i18n/resources/ja.ts         |  1 +
+ packages/app/src/i18n/resources/ko.ts         |  1 +
+ packages/app/src/i18n/resources/pt-BR.ts      |  1 +
+ packages/app/src/i18n/resources/ru.ts         |  1 +
+ packages/app/src/i18n/resources/zh-CN.ts      |  1 +
+ .../settings/host-appearance-section.tsx      | 10 ++-
+ 12 files changed, 118 insertions(+), 2 deletions(-)
  create mode 100644 packages/app/src/hosts/add-host/internal/add-host-identity-fields.tsx
 
 diff --git a/packages/app/src/hosts/add-host/internal/add-host-identity-fields.tsx b/packages/app/src/hosts/add-host/internal/add-host-identity-fields.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..73e9c078b3bd71c7566813289aee14caf3cb32a0
+index 0000000000000000000000000000000000000000..e4a4228a5560522a65c4882b10d72a38851419f1
 --- /dev/null
 +++ b/packages/app/src/hosts/add-host/internal/add-host-identity-fields.tsx
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,88 @@
 +import { useCallback } from "react";
 +import { useTranslation } from "react-i18next";
-+import { Text, View } from "react-native";
++import { View } from "react-native";
 +import { StyleSheet } from "react-native-unistyles";
-+import { AdaptiveTextInput } from "@/components/adaptive-text-input";
++import { Field, FormTextInput } from "@/components/ui/form-field";
 +import { DEFAULT_HOST_ICON, type HostColor, type HostIcon } from "@/hosts/appearance";
 +import { getHostRuntimeStore } from "@/runtime/host-runtime";
 +import { ColorRow, IconRow } from "@/screens/settings/host-appearance-section";
@@ -95,18 +95,18 @@ index 0000000000000000000000000000000000000000..73e9c078b3bd71c7566813289aee14ca
 +  return (
 +    <View>
 +      <View style={styles.field}>
-+        <Text style={styles.label}>{t("settings.host.appearance.name.label")}</Text>
-+        <AdaptiveTextInput
-+          testID="add-host-name-input"
-+          nativeID="add-host-name-input"
-+          accessibilityLabel={t("settings.host.appearance.name.label")}
-+          initialValue={draft.label}
-+          onChangeText={handleLabel}
-+          placeholder={t("pairing.direct.identity.namePlaceholder")}
-+          style={styles.input}
-+          autoCorrect={false}
-+          editable={editable}
-+        />
++        <Field label={t("settings.host.appearance.name.label")}>
++          <FormTextInput
++            testID="add-host-name-input"
++            nativeID="add-host-name-input"
++            accessibilityLabel={t("settings.host.appearance.name.label")}
++            initialValue={draft.label}
++            onChangeText={handleLabel}
++            placeholder={t("pairing.direct.identity.namePlaceholder")}
++            autoCorrect={false}
++            editable={editable}
++          />
++        </Field>
 +      </View>
 +      <ColorRow color={draft.color} onChange={handleColor} />
 +      <IconRow
@@ -122,106 +122,76 @@ index 0000000000000000000000000000000000000000..73e9c078b3bd71c7566813289aee14ca
 +
 +const styles = StyleSheet.create((theme) => ({
 +  field: {
-+    gap: theme.spacing[2],
 +    paddingBottom: theme.spacing[3],
-+  },
-+  label: {
-+    color: theme.colors.foregroundMuted,
-+    fontSize: theme.fontSize.base,
-+    fontWeight: theme.fontWeight.medium,
-+  },
-+  input: {
-+    backgroundColor: theme.colors.surface2,
-+    borderRadius: theme.borderRadius.lg,
-+    paddingHorizontal: theme.spacing[4],
-+    paddingVertical: theme.spacing[3],
-+    color: theme.colors.foreground,
-+    borderWidth: 1,
-+    borderColor: theme.colors.border,
 +  },
 +}));
 diff --git a/packages/app/src/hosts/add-host/internal/add-host-modal.tsx b/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
-index f9ea7a2f8669af110549635942e514055dd21fee..d5a83aa7319ac937ec0d1dacf8e7f67473bab34e 100644
+index 37a61c43ae309225d55e2f0e4effbf780b05c451..bd6f7c14a84b3d2274628408d0aead7448b7b437 100644
 --- a/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
 +++ b/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
-@@ -17,6 +17,11 @@ import {
- import { Button } from "@/components/ui/button";
- import { PairingTargetTracker } from "@/components/pair-link-credentials";
- import { buildDirectConnectionUri } from "@/components/direct-connection-host";
+@@ -55,6 +55,12 @@ import {
+   type TextSelection,
+ } from "./direct-connection";
+ 
 +import {
 +  AddHostIdentityFields,
 +  applyHostIdentityDraft,
 +  emptyHostIdentityDraft,
 +} from "./add-host-identity-fields";
- 
++
  const FLEX_ONE_STYLE = { flex: 1 } as const;
+ // The sheet's default first stop (65%) cuts off Password on phones about 690dp tall or shorter.
+ // 80% fits the whole form above Cancel and Connect down to 640dp.
+@@ -156,6 +162,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+   const keyboardPresent = useHardwareKeyboardPresent();
  
-@@ -210,6 +215,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
-   const [advancedUri, setAdvancedUri] = useState("");
-   const [inputResetKey, bumpInputResetKey] = useReducer((key: number) => key + 1, 0);
-   const advancedTarget = useRef(new PairingTargetTracker("", true));
+   const [input, setInput] = useState<DirectConnectionInput>(openDirectConnection);
 +  const [identity, setIdentity] = useState(emptyHostIdentityDraft);
- 
-   const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
-   const hostFieldStyle = useMemo(() => [styles.field, styles.hostField], []);
-@@ -261,6 +267,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
-         if (result.status === "cancelled") return;
-         const { profile, serverId, hostname } = result;
-         const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
-+        await applyHostIdentityDraft(serverId, identity);
-         onSaved?.({ profile, serverId, hostname, isNewHost });
-         handleClose();
-       } catch (error) {
-@@ -275,6 +282,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
-       daemons,
-       directConnectionLabels.invalidConnection,
-       handleClose,
-+      identity,
-       linkPairing,
-       onSaved,
-       password,
-@@ -313,6 +321,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
-         ...(connection.password ? { password: connection.password } : {}),
-       });
+   const [isSaving, setIsSaving] = useState(false);
+   const [errorMessage, setErrorMessage] = useState("");
+   const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+@@ -289,6 +296,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+       if (!result) return;
+       const { profile, serverId, hostname } = result;
        const isNewHost = !daemons.some((daemon) => daemon.serverId === serverId);
 +      await applyHostIdentityDraft(serverId, identity);
- 
        onSaved?.({ profile, serverId, hostname, isNewHost });
        handleClose();
-@@ -349,6 +358,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+     } catch (error) {
+@@ -327,6 +335,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+     describeFailure,
      directConnectionLabels,
      handleClose,
-     host,
 +    identity,
-     isAdvancedOpen,
+     input,
      isMobile,
      isSaving,
-@@ -524,6 +534,8 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+@@ -433,6 +442,8 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
          </View>
-       </View>
+       )}
  
 +      <AddHostIdentityFields draft={identity} onChange={setIdentity} editable={!isSaving} />
 +
-       <View style={styles.field}>
-         <PressHighlight
-           style={styles.advancedToggle}
+       {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
+       {refusalPresentation ? (
+         <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />
 diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
-index e00ef590adc72c4088dd7e37cc060ba254b14876..965fe8593f03b7651bd867eb6ed3f4ee5aee7c4d 100644
+index ca6b517ad7442ed45ad1f52aa8fd8afa5a855e05..28119803b73785881e0cb81cd34fb8e027e16fde 100644
 --- a/packages/app/src/i18n/resources/ar.ts
 +++ b/packages/app/src/i18n/resources/ar.ts
-@@ -1998,6 +1998,7 @@ export const ar: TranslationResources = {
+@@ -2253,6 +2253,7 @@ export const ar: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "اتصال مباشر",
-       helper: "أدخل عنوان خادم Paseo.",
        fields: {
+         host: "Host",
 diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
-index f1344d903fa66d4f372450dd63d0e36970fdfabf..9a9c20004d5bdd2bc63032925b6c98fe35f91cf9 100644
+index a08bddd84055c47f5c45f53c98334b9674bec3eb..e34cb407bcd3459a46c8e3f1c0b5b514773c74ca 100644
 --- a/packages/app/src/i18n/resources/en.ts
 +++ b/packages/app/src/i18n/resources/en.ts
-@@ -2046,6 +2046,9 @@ export const en = {
+@@ -2303,6 +2303,9 @@ export const en = {
        },
      },
      direct: {
@@ -229,94 +199,94 @@ index f1344d903fa66d4f372450dd63d0e36970fdfabf..9a9c20004d5bdd2bc63032925b6c98fe
 +        namePlaceholder: "The host's own name",
 +      },
        title: "Direct connection",
-       helper: "Enter the address of a Paseo server.",
        fields: {
+         host: "Host",
 diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
-index fa0b2cd76cd0f68e95b236b8547cfee482bae085..b8842333e806eef7ffaac9cbcf0972e098aa045a 100644
+index 646a5044942633afab5873430112d83fd03354ed..d60941e62c707950f1d275e032a8eb0dfa798d1f 100644
 --- a/packages/app/src/i18n/resources/es.ts
 +++ b/packages/app/src/i18n/resources/es.ts
-@@ -2052,6 +2052,7 @@ export const es: TranslationResources = {
+@@ -2311,6 +2311,7 @@ export const es: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "Conexión directa",
-       helper: "Ingrese la dirección de un servidorPaseo.",
        fields: {
+         host: "Host",
 diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
-index a2d11bb2287b70fca363723d2f0f6db53c06901d..ccabb61807a07611a7da7ae4c9a4ac6cf29aa6b1 100644
+index a0cf014d68badaa195fa15fb3c5c264dddb4c881..fbf7cdb6b63008ace76efd7820c2e98d6df654b5 100644
 --- a/packages/app/src/i18n/resources/fr.ts
 +++ b/packages/app/src/i18n/resources/fr.ts
-@@ -2049,6 +2049,7 @@ export const fr: TranslationResources = {
+@@ -2307,6 +2307,7 @@ export const fr: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "Connexion directe",
-       helper: "Saisissez l’adresse d’un serveur Paseo.",
        fields: {
+         host: "Hôte",
 diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
-index 74ac82fd0e531e1f616519275b997fabd97ebf1f..ae41252f8f76149b2ca7d800d870d7592bc1554c 100644
+index 3b3848f42a9ea36d9dc4ccd0b32b6b3a48529ced..9c558c7c229957acaf101eada1c673cf4b10bf2b 100644
 --- a/packages/app/src/i18n/resources/ja.ts
 +++ b/packages/app/src/i18n/resources/ja.ts
-@@ -2019,6 +2019,7 @@ export const ja: TranslationResources = {
+@@ -2277,6 +2277,7 @@ export const ja: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "直接接続",
-       helper: "Paseoサーバーのアドレスを入力してください。",
        fields: {
+         host: "ホスト",
 diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
-index 3326d121b397ac0608de6cf2efed459dd60c415d..876066bb05a280971f6f6960b7d3dfdc798923d0 100644
+index 8c6b2dc4c9cd9fc6d21976ada23c5ff63a8ce677..a128e4a56d9072e05261b024b9413fbb15551b2d 100644
 --- a/packages/app/src/i18n/resources/ko.ts
 +++ b/packages/app/src/i18n/resources/ko.ts
-@@ -2010,6 +2010,7 @@ export const ko: TranslationResources = {
+@@ -2270,6 +2270,7 @@ export const ko: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "직접 연결",
-       helper: "Paseo 서버의 주소를 입력하세요.",
        fields: {
+         host: "호스트",
 diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
-index ef5337005d7821c29e65febc5a8bb5f1b42ec989..4f75113423f89d52af24d3e44dd1b9b54874b87e 100644
+index 3213b761086ae4b09854d349cdbff31a1bdfb669..a890a16697e269d250d1cfcbd766c5cd914bd87f 100644
 --- a/packages/app/src/i18n/resources/pt-BR.ts
 +++ b/packages/app/src/i18n/resources/pt-BR.ts
-@@ -2036,6 +2036,7 @@ export const ptBR: TranslationResources = {
+@@ -2293,6 +2293,7 @@ export const ptBR: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "Conexão direta",
-       helper: "Informe o endereço de um servidor Paseo.",
        fields: {
+         host: "Host",
 diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
-index 4b9d113727607eba6eaff71de4be0461ebcea4c3..c110e0093c4e046b21e58b0b53a5cea4e5c4e870 100644
+index 82a1bd55d7e4d10e966d8fd977c01d3af8d18c51..e21e5b062333d7ae228eb4d21a704571e1b54a70 100644
 --- a/packages/app/src/i18n/resources/ru.ts
 +++ b/packages/app/src/i18n/resources/ru.ts
-@@ -2035,6 +2035,7 @@ export const ru: TranslationResources = {
+@@ -2292,6 +2292,7 @@ export const ru: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "Прямое подключение",
-       helper: "Введите адрес сервера Paseo.",
        fields: {
+         host: "Хост",
 diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
-index 6c52b1930310583e18b060952c97c7ce5688135b..cde8411417a4a958833294ad159b2a31443ed767 100644
+index 3dceb3eedbc889bda741b6cf902e532c0eac5b40..38da197421dde0d7e6cf88e4bf9627aab4d066c3 100644
 --- a/packages/app/src/i18n/resources/zh-CN.ts
 +++ b/packages/app/src/i18n/resources/zh-CN.ts
-@@ -1979,6 +1979,7 @@ export const zhCN: TranslationResources = {
+@@ -2231,6 +2231,7 @@ export const zhCN: TranslationResources = {
        },
      },
      direct: {
 +      identity: en.pairing.direct.identity,
        title: "直接连接",
-       helper: "输入 Paseo server 的地址。",
        fields: {
+         host: "Host",
 diff --git a/packages/app/src/screens/settings/host-appearance-section.tsx b/packages/app/src/screens/settings/host-appearance-section.tsx
-index 8f342454fb5cc6febe70a0492cf1f2f63ae18508..0716e40506bdb7e0fc8c6ed303b428825f20c334 100644
+index f03caece84fdf730e55a6f143b32bf5a0c283a72..a872a23f4c0a26f86759b786a41731d3ad8c280d 100644
 --- a/packages/app/src/screens/settings/host-appearance-section.tsx
 +++ b/packages/app/src/screens/settings/host-appearance-section.tsx
 @@ -128,7 +128,7 @@ function IconMenuItem({

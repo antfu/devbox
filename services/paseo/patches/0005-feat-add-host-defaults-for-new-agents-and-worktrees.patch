@@ -51,7 +51,7 @@ Fork-Change: F-3
  .../src/screens/project-settings-screen.tsx   |   5 +
  .../app/src/screens/settings/host-page.tsx    |   6 +
  .../settings/provider-default-mode-card.tsx   | 152 +++++++++++++++
- .../settings/worktree-default-setup.tsx       | 162 ++++++++++++++++
+ .../settings/worktree-default-setup.tsx       | 168 +++++++++++++++++
  packages/protocol/src/agent-types.ts          |   1 +
  packages/protocol/src/messages.ts             |  13 ++
  packages/protocol/src/provider-config.ts      |   2 +
@@ -69,7 +69,7 @@ Fork-Change: F-3
  .../src/utils/worktree-default-setup.ts       |  56 ++++++
  packages/server/src/utils/worktree.ts         |   4 +-
  .../public/schemas/paseo.config.v1.json       |  17 ++
- 33 files changed, 1050 insertions(+), 7 deletions(-)
+ 33 files changed, 1056 insertions(+), 7 deletions(-)
  create mode 100644 packages/app/src/provider-selection/host-default-mode.test.ts
  create mode 100644 packages/app/src/provider-selection/host-default-mode.ts
  create mode 100644 packages/app/src/screens/settings/provider-default-mode-card.tsx
@@ -163,10 +163,10 @@ index 74c7efbe20a5c8d44b97892a59a5589556bc5dd9..0b8aeeb121f55a4741ef0b515c580e9d
        selectableProviderDefinitionMap,
        updateCurrentPreferences,
 diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
-index 561377bc66311c0553b7d8c72bfe9331611b8f56..80bda263d8f44e2fe6ab6549c6f22bd0f23d9adc 100644
+index 7ab954d2c10e85431565d35260b98d1f6019f7bf..c72a9fd9ad370d16fec7c23c788c63b91a77d8ba 100644
 --- a/packages/app/src/i18n/resources/ar.ts
 +++ b/packages/app/src/i18n/resources/ar.ts
-@@ -3172,9 +3172,11 @@ export const ar: TranslationResources = {
+@@ -3497,9 +3497,11 @@ export const ar: TranslationResources = {
            hint: "تحرير الذاكرة بعد ساعة من الخمول.",
            info: "يوقف عملية الوكيل مع الاحتفاظ بمحادثته. أرسل رسالة لاستئنافها.\n\nيمنع العمل النشط والإشعارات المعلّقة وفحوصات أمان المزوّد عملية التنظيف.",
          },
@@ -179,10 +179,10 @@ index 561377bc66311c0553b7d8c72bfe9331611b8f56..80bda263d8f44e2fe6ab6549c6f22bd0
        terminalProfiles: {
          unavailable: "Connect to this host to manage terminal profiles",
 diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
-index 3cca65ac96d059a7a4a4899466741ab316e33bca..205324889e5ee98ce9c9a0eb92214c17752e38e7 100644
+index a78ab3697de4671fb47eaabeb66114e87c231865..99b223df3b06f8e9b9e719809adb016177f3c1a6 100644
 --- a/packages/app/src/i18n/resources/en.ts
 +++ b/packages/app/src/i18n/resources/en.ts
-@@ -3272,9 +3272,25 @@ export const en = {
+@@ -3617,9 +3617,25 @@ export const en = {
            hint: "Free up memory after an hour of inactivity.",
            info: "Stops the agent's process while keeping its conversation. Send a message to resume.\n\nActive work, pending notifications, and provider safety checks prevent cleanup.",
          },
@@ -209,10 +209,10 @@ index 3cca65ac96d059a7a4a4899466741ab316e33bca..205324889e5ee98ce9c9a0eb92214c17
        terminalProfiles: {
          unavailable: "Connect to this host to manage terminal profiles",
 diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
-index 93ad049ca5b362352fe250486f983cd9964d88d7..7b82f4a7ae7580dfaf37d59be413a87725043d1e 100644
+index 631829bf815d5b8b946979d3776fc34d7162a642..766e8b67a1b6cbe4c0ffc4d0f3009d1040258a99 100644
 --- a/packages/app/src/i18n/resources/es.ts
 +++ b/packages/app/src/i18n/resources/es.ts
-@@ -3205,9 +3205,11 @@ export const es: TranslationResources = {
+@@ -3532,9 +3532,11 @@ export const es: TranslationResources = {
            hint: "Libera memoria tras una hora de inactividad.",
            info: "Detiene el proceso del agente y conserva la conversación. Envía un mensaje para reanudarla.\n\nEl trabajo activo, las notificaciones pendientes y las comprobaciones de seguridad del proveedor impiden la limpieza.",
          },
@@ -225,10 +225,10 @@ index 93ad049ca5b362352fe250486f983cd9964d88d7..7b82f4a7ae7580dfaf37d59be413a877
        terminalProfiles: {
          unavailable: "Connect to this host to manage terminal profiles",
 diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
-index 7145ed991a6c490ac41ef2afffe7146d58baa26b..c65f9c5caa05929e7ebd51685e026ecb32ed886c 100644
+index 3f786665960ced0eb614bd810711391583a8ad39..b7c97cad8b6516e414d133bf2220ccb49989bd23 100644
 --- a/packages/app/src/i18n/resources/fr.ts
 +++ b/packages/app/src/i18n/resources/fr.ts
-@@ -3207,9 +3207,11 @@ export const fr: TranslationResources = {
+@@ -3536,9 +3536,11 @@ export const fr: TranslationResources = {
            hint: "Libère de la mémoire après une heure d’inactivité.",
            info: "Arrête le processus de l’agent tout en conservant sa conversation. Envoyez un message pour la reprendre.\n\nLe travail en cours, les notifications en attente et les vérifications de sécurité du fournisseur empêchent le nettoyage.",
          },
@@ -241,10 +241,10 @@ index 7145ed991a6c490ac41ef2afffe7146d58baa26b..c65f9c5caa05929e7ebd51685e026ecb
        terminalProfiles: {
          unavailable: "Connectez-vous à cet hôte pour gérer les profils de terminal",
 diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
-index 838add1563b3b60b0692782ba16640ef186ea90c..e5aa80605ec029e4c605e3b47e3c29d2d28bb893 100644
+index 78a4f09799dcdac559a78643f5ff972cab714454..236a2dd8cd1ce78a41e5823a42b84025775352e6 100644
 --- a/packages/app/src/i18n/resources/ja.ts
 +++ b/packages/app/src/i18n/resources/ja.ts
-@@ -3167,9 +3167,11 @@ export const ja: TranslationResources = {
+@@ -3494,9 +3494,11 @@ export const ja: TranslationResources = {
            hint: "1 時間のアイドル状態の後にメモリを解放します。",
            info: "会話を保持したままエージェントのプロセスを停止します。メッセージを送信すると再開します。\n\n実行中の作業、保留中の通知、プロバイダーの安全性チェックがある場合は解放しません。",
          },
@@ -257,10 +257,10 @@ index 838add1563b3b60b0692782ba16640ef186ea90c..e5aa80605ec029e4c605e3b47e3c29d2
        terminalProfiles: {
          unavailable: "ターミナルプロファイルを管理するにはこのホストに接続してください",
 diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
-index 26db71b77685d53bcad657da2644d108e9277a9d..576163fb5742b224c266a47e6bee40fb618b56ac 100644
+index 812cee17bfb5dd586a72ca2ca5f4fc73ee550b44..a0b5941e265b4bbccac3171097037cb10bc9b479 100644
 --- a/packages/app/src/i18n/resources/ko.ts
 +++ b/packages/app/src/i18n/resources/ko.ts
-@@ -3151,9 +3151,11 @@ export const ko: TranslationResources = {
+@@ -3480,9 +3480,11 @@ export const ko: TranslationResources = {
            hint: "1시간 동안 활동이 없으면 메모리를 확보합니다.",
            info: "대화를 유지하면서 에이전트 프로세스를 중지합니다. 메시지를 보내면 다시 이어집니다.\n\n진행 중인 작업, 대기 중인 알림, 프로바이더 안전 검사가 있으면 정리하지 않습니다.",
          },
@@ -273,10 +273,10 @@ index 26db71b77685d53bcad657da2644d108e9277a9d..576163fb5742b224c266a47e6bee40fb
        terminalProfiles: {
          unavailable: "터미널 프로필을 관리하려면 이 호스트에 연결하세요",
 diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
-index 1cea597f21a02e78f5db92eb7b76e107eb6922d8..ecea192830984d88f6c64bd22a75ab104f8193fd 100644
+index 399970994d84c6003a3a8a85e4616dcab96af338..675a16b4bb413503c6f559d1d88f80e7c1a35e57 100644
 --- a/packages/app/src/i18n/resources/pt-BR.ts
 +++ b/packages/app/src/i18n/resources/pt-BR.ts
-@@ -3186,9 +3186,11 @@ export const ptBR: TranslationResources = {
+@@ -3514,9 +3514,11 @@ export const ptBR: TranslationResources = {
            hint: "Libera memória após uma hora de inatividade.",
            info: "Encerra o processo do agente e mantém a conversa. Envie uma mensagem para retomar.\n\nTrabalho ativo, notificações pendentes e verificações de segurança do provedor impedem a limpeza.",
          },
@@ -289,10 +289,10 @@ index 1cea597f21a02e78f5db92eb7b76e107eb6922d8..ecea192830984d88f6c64bd22a75ab10
        terminalProfiles: {
          unavailable: "Conecte-se a este host para gerenciar perfis de terminal",
 diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
-index 65c6347446e3c082f54ff6f257d62d7e03735f91..cf525cbb96c12de889b20054e903e559e379d23b 100644
+index 77a2eb3e8d5d31f3ffdae2efba67ffe11eee55bc..41720dadc4a719119775916f0dc971fb8353bf14 100644
 --- a/packages/app/src/i18n/resources/ru.ts
 +++ b/packages/app/src/i18n/resources/ru.ts
-@@ -3194,9 +3194,11 @@ export const ru: TranslationResources = {
+@@ -3523,9 +3523,11 @@ export const ru: TranslationResources = {
            hint: "Освобождает память после часа бездействия.",
            info: "Останавливает процесс агента, сохраняя разговор. Отправьте сообщение, чтобы продолжить.\n\nАктивная работа, ожидающие уведомления и проверки безопасности провайдера предотвращают очистку.",
          },
@@ -305,10 +305,10 @@ index 65c6347446e3c082f54ff6f257d62d7e03735f91..cf525cbb96c12de889b20054e903e559
        terminalProfiles: {
          unavailable: "Подключитесь к этому хосту, чтобы управлять профилями терминала",
 diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
-index f9668e17ed24572793d504413c52bd2b6a87ce3a..377b755060bae21150f38cfb49b1819401d51af9 100644
+index 936b8ed6da0f303fc0a94a350359c2f0146a268f..ed952616263a51c6d127d7934591c68887ebf689 100644
 --- a/packages/app/src/i18n/resources/zh-CN.ts
 +++ b/packages/app/src/i18n/resources/zh-CN.ts
-@@ -3105,9 +3105,11 @@ export const zhCN: TranslationResources = {
+@@ -3423,9 +3423,11 @@ export const zhCN: TranslationResources = {
            hint: "空闲一小时后释放内存。",
            info: "停止 Agent 进程，但保留对话。发送消息即可继续。\n\n进行中的工作、待处理的通知和 Provider 安全检查会阻止清理。",
          },
@@ -483,18 +483,18 @@ index 0000000000000000000000000000000000000000..49f25b1527af1a7f0fb33e9fba213cac
 +  return { ...preferences, providerPreferences };
 +}
 diff --git a/packages/app/src/screens/project-settings-screen.tsx b/packages/app/src/screens/project-settings-screen.tsx
-index 762f2f7a4f653fdbf220df2343a240d252e9cd36..c59ea40d55b664ef23aba8be939797804e12256c 100644
+index 73ba8d8a0c2e36a7573f61ce87f867e46046ddad..3e79f03459ca7064fd3bd2f068779055a7786e0d 100644
 --- a/packages/app/src/screens/project-settings-screen.tsx
 +++ b/packages/app/src/screens/project-settings-screen.tsx
-@@ -32,6 +32,7 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
+@@ -33,6 +33,7 @@ import { SettingsSection } from "@/components/settings/headings/settings-section
  import type { PageTitleParent } from "@/components/page-layout";
  import { useIsCompactFormFactor } from "@/constants/layout";
- import { SettingsDetailHeader } from "@/components/settings";
+ import { SettingsCard, SettingsDetailHeader } from "@/components/settings";
 +import { WorktreeDefaultSetupHint } from "@/screens/settings/worktree-default-setup";
  import { settingsStyles } from "@/styles/settings";
  import { useProjects } from "@/hooks/use-projects";
  import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
-@@ -386,6 +387,7 @@ function renderContent({
+@@ -387,6 +388,7 @@ function renderContent({
        revision={loadedRevision}
        hasUncommittedWorktreeSetupChanges={hasUncommittedWorktreeSetupChanges}
        repoRoot={selectedHost.repoRoot}
@@ -502,7 +502,7 @@ index 762f2f7a4f653fdbf220df2343a240d252e9cd36..c59ea40d55b664ef23aba8be93979780
        queryKey={queryKey}
        client={client}
        onReload={onReload}
-@@ -467,6 +469,7 @@ interface ProjectConfigFormProps {
+@@ -468,6 +470,7 @@ interface ProjectConfigFormProps {
    revision: PaseoConfigRevision | null;
    hasUncommittedWorktreeSetupChanges: boolean;
    repoRoot: string;
@@ -510,7 +510,7 @@ index 762f2f7a4f653fdbf220df2343a240d252e9cd36..c59ea40d55b664ef23aba8be93979780
    queryKey: readonly [string, string, string];
    client: DaemonClient;
    onReload: () => void;
-@@ -477,6 +480,7 @@ function ProjectConfigForm({
+@@ -478,6 +481,7 @@ function ProjectConfigForm({
    revision,
    hasUncommittedWorktreeSetupChanges,
    repoRoot,
@@ -518,20 +518,20 @@ index 762f2f7a4f653fdbf220df2343a240d252e9cd36..c59ea40d55b664ef23aba8be93979780
    queryKey,
    client,
    onReload,
-@@ -705,6 +709,7 @@ function ProjectConfigForm({
-             onChangeText={handleSetupChange}
-             placeholder="npm install"
-           />
+@@ -711,6 +715,7 @@ function ProjectConfigForm({
+               placeholder="npm install"
+             />
+           </SettingsCard>
 +          <WorktreeDefaultSetupHint serverId={serverId} projectSetupText={draft.setupText} />
          </SettingsSection>
  
          <SettingsSection
 diff --git a/packages/app/src/screens/settings/host-page.tsx b/packages/app/src/screens/settings/host-page.tsx
-index 0bc2f3db7b11a54b6b299547654ce30aa53bc58b..3e6a914de464a8fd1095b590854209e08082fa2c 100644
+index 74f9fc372cb71c7106f3c6aa7a92bb888d82fdec..bdfce17996b290e3b0cc4baf9ae217061891b945 100644
 --- a/packages/app/src/screens/settings/host-page.tsx
 +++ b/packages/app/src/screens/settings/host-page.tsx
-@@ -65,6 +65,8 @@ import { BrowserToolsRow } from "./browser-tools-card";
- import { HostPaseoToolsRow } from "./paseo-tools-card";
+@@ -65,6 +65,8 @@ import { useProviderIcon } from "@/components/provider-icons";
+ import { HostAgentToolsRow } from "./agent-tools-row";
  import { RestartRecoveryRow } from "./restart-recovery-card";
  import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
 +import { ProviderDefaultModeCard } from "./provider-default-mode-card";
@@ -539,8 +539,8 @@ index 0bc2f3db7b11a54b6b299547654ce30aa53bc58b..3e6a914de464a8fd1095b590854209e0
  import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
  
  const ThemedRestart = withUnistyles(RotateCw);
-@@ -265,6 +267,9 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
-               <BrowserToolsRow serverId={serverId} />
+@@ -283,6 +285,9 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
+               <HostAgentToolsRow serverId={serverId} />
              </SettingsCard>
            </SettingsSection>
 +          <SettingsSection title={t("settings.hostSections.agents")}>
@@ -549,7 +549,7 @@ index 0bc2f3db7b11a54b6b299547654ce30aa53bc58b..3e6a914de464a8fd1095b590854209e0
          </>
        ) : (
          <View style={[settingsStyles.card, styles.emptyCard]}>
-@@ -325,6 +330,7 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
+@@ -343,6 +348,7 @@ export function HostWorkspacesPage({ serverId }: { serverId: string }) {
          <>
            <SettingsSection title={t("settings.hostSections.workspaces")}>
              <AutoArchiveMergedWorkspacesCard serverId={serverId} />
@@ -717,18 +717,19 @@ index 0000000000000000000000000000000000000000..ab54e3158c511e6b4b6b2e999e324131
 +}
 diff --git a/packages/app/src/screens/settings/worktree-default-setup.tsx b/packages/app/src/screens/settings/worktree-default-setup.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..af3a2d3827e7fa97734de086e63a8b3d8f9f27b7
+index 0000000000000000000000000000000000000000..7b5a3d30716cbf0ec47acf95ab1d6c72073d6011
 --- /dev/null
 +++ b/packages/app/src/screens/settings/worktree-default-setup.tsx
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,168 @@
 +import { useCallback, useMemo, useState } from "react";
 +import { Text, View } from "react-native";
 +import { useMutation } from "@tanstack/react-query";
 +import { useTranslation } from "react-i18next";
 +import { StyleSheet } from "react-native-unistyles";
 +import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
-+import { SettingsTextAreaCard } from "@/components/settings-textarea";
++import { SettingsCard } from "@/components/settings";
 +import { Button } from "@/components/ui/button";
++import { FormTextInput } from "@/components/ui/form-field";
 +import { useDaemonConfig } from "@/hooks/use-daemon-config";
 +import { useHostFeature } from "@/runtime/host-features";
 +import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -817,13 +818,18 @@ index 0000000000000000000000000000000000000000..af3a2d3827e7fa97734de086e63a8b3d
 +          testID="host-page-worktree-default-setup-sheet"
 +          desktopMaxWidth={560}
 +        >
-+          <SettingsTextAreaCard
-+            testID="host-page-worktree-default-setup-input"
-+            accessibilityLabel={t("settings.host.workspaces.defaultSetup.accessibilityLabel")}
-+            value={draft}
-+            onChangeText={setDraft}
-+            placeholder="npm install"
-+          />
++          <SettingsCard>
++            <FormTextInput
++              appearance="flush"
++              multiline
++              numberOfLines={4}
++              testID="host-page-worktree-default-setup-input"
++              accessibilityLabel={t("settings.host.workspaces.defaultSetup.accessibilityLabel")}
++              initialValue={persistedText}
++              onChangeText={setDraft}
++              placeholder="npm install"
++            />
++          </SettingsCard>
 +          <Text style={settingsStyles.rowHint}>
 +            {t("settings.host.workspaces.defaultSetup.inputHint")}
 +          </Text>
@@ -884,10 +890,10 @@ index 0000000000000000000000000000000000000000..af3a2d3827e7fa97734de086e63a8b3d
 +  },
 +}));
 diff --git a/packages/protocol/src/agent-types.ts b/packages/protocol/src/agent-types.ts
-index cf0ca507c18e3f5c587300bcec0d8c88bd750033..884f14e60453020d014cf36feeb201371c8c593d 100644
+index 2e2abc859604c065778560ecfe66278271cb13e4..be8043efc3b382821758fa52d0e141968bda7ada 100644
 --- a/packages/protocol/src/agent-types.ts
 +++ b/packages/protocol/src/agent-types.ts
-@@ -142,6 +142,7 @@ export interface ProviderSnapshotEntry {
+@@ -151,6 +151,7 @@ export interface ProviderSnapshotEntry {
    launchWrap?: boolean;
    /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
    shownModels?: string[];
@@ -896,10 +902,10 @@ index cf0ca507c18e3f5c587300bcec0d8c88bd750033..884f14e60453020d014cf36feeb20137
  
  export interface AgentFeatureToggle {
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 0e64e046a1a9c77861c8200679ade8074ab94b1c..ba085c3a17246107558b3875347e1919ad907b72 100644
+index 70b62b8289059c3af5300e10087bbefd1b689f29..5d8d28502c1e430f005df05a10b9837c2c3d89e8 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -207,6 +207,8 @@ const MutableDaemonProviderConfigSchema = z
+@@ -211,6 +211,8 @@ const MutableDaemonProviderConfigSchema = z
      enabled: z.boolean().optional(),
      additionalModels: z.array(MutableDaemonProviderModelSchema).optional(),
      shownModels: z.array(z.string()).optional(),
@@ -908,7 +914,7 @@ index 0e64e046a1a9c77861c8200679ade8074ab94b1c..ba085c3a17246107558b3875347e1919
    })
    .passthrough();
  
-@@ -296,6 +298,9 @@ export const MutableDaemonConfigSchema = z
+@@ -338,6 +340,9 @@ export const MutableDaemonConfigSchema = z
      // COMPAT(speechSettings): added in v0.12.0, optional because older daemons omit it.
      features: SpeechSettingsSchema.optional(),
      envOverrides: z.record(z.string(), z.string()).optional(),
@@ -918,7 +924,7 @@ index 0e64e046a1a9c77861c8200679ade8074ab94b1c..ba085c3a17246107558b3875347e1919
    })
    .passthrough();
  
-@@ -321,6 +326,7 @@ export const MutableDaemonConfigPatchSchema = z
+@@ -367,6 +372,7 @@ export const MutableDaemonConfigPatchSchema = z
      pluginsEnabled: z.boolean().optional(),
      plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
      features: SpeechSettingsPatchSchema.optional(),
@@ -926,7 +932,7 @@ index 0e64e046a1a9c77861c8200679ade8074ab94b1c..ba085c3a17246107558b3875347e1919
    })
    .partial()
    .passthrough();
-@@ -474,6 +480,9 @@ export const ProviderSnapshotEntrySchema = z.object({
+@@ -521,6 +527,9 @@ export const ProviderSnapshotEntrySchema = z.object({
    defaultModeId: z.string().nullable().optional(),
    launchWrap: z.boolean().optional(),
    shownModels: z.array(z.string()).optional(),
@@ -936,7 +942,7 @@ index 0e64e046a1a9c77861c8200679ade8074ab94b1c..ba085c3a17246107558b3875347e1919
  });
  
  export const CompactProviderSnapshotModelSchema = AgentModelDefinitionSchema.omit({
-@@ -4334,6 +4343,10 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4559,6 +4568,10 @@ export const ServerInfoStatusPayloadSchema = z
          // Older hosts strip `role: "image"` from `uploaded_file` attachments and render them
          // as plain file-path text instead of vision blocks.
          uploadedImageAttachments: z.boolean().optional(),
@@ -961,10 +967,10 @@ index 1a1519bbfaae8aff897b4a6510fb52fb41b6a041..f69dda96f42a120b4f8a997fb6cd4135
  
  const BUILTIN_PROVIDER_IDS = ["claude", "codex", "copilot", "opencode", "pi", "omp"] as const;
 diff --git a/packages/server/src/server/agent/agent-sdk-types.ts b/packages/server/src/server/agent/agent-sdk-types.ts
-index bb93d4cdd37771ad88a12cedaca79ae2661bdd2c..606e9a736dbf022c5099cfabdff4b07383007c3b 100644
+index af2fb08ae5d4d12e53e84b9f9ce01f81d01c210d..a7dce2072209a92125183917567a5fb1d895a5fe 100644
 --- a/packages/server/src/server/agent/agent-sdk-types.ts
 +++ b/packages/server/src/server/agent/agent-sdk-types.ts
-@@ -153,6 +153,7 @@ export interface ProviderSnapshotEntry {
+@@ -162,6 +162,7 @@ export interface ProviderSnapshotEntry {
    launchWrap?: boolean;
    /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
    shownModels?: string[];
@@ -1201,18 +1207,18 @@ index 0000000000000000000000000000000000000000..3a99868bc3c36519d4c77dc24840503f
 +  return resolveHostDefaultModeId(input.configured, input.availableModes);
 +}
 diff --git a/packages/server/src/server/agent/provider-snapshot-manager.ts b/packages/server/src/server/agent/provider-snapshot-manager.ts
-index c11c55ea5389d228c2d89bbb6d3181ef9be0b7e8..030a42a90b41d39b2e1dbb640fb5f7f76f884633 100644
+index 5d4c4d312ae0f1c681afb689b758591f0c99488c..7913104a588a372ea0acdb275933ce1f3b5eb501 100644
 --- a/packages/server/src/server/agent/provider-snapshot-manager.ts
 +++ b/packages/server/src/server/agent/provider-snapshot-manager.ts
-@@ -63,6 +63,7 @@ import {
+@@ -74,6 +74,7 @@ import {
    systemProviderRefreshTimers,
    type ProviderRefreshTimers,
  } from "./provider-refresh-schedule.js";
 +import { applyHostDefaultMode, resolveHostDefaultCreateMode } from "./host-default-mode.js";
  
- const DEFAULT_REFRESH_TIMEOUT_MS = 120_000;
- const MAX_REFRESH_TIMEOUT_MS = 2_147_483_647;
-@@ -770,7 +771,13 @@ export class ProviderSnapshotManager {
+ type TargetUsageScope = Extract<UsageScope, { kind: "session" }>;
+ interface TargetUsageScopeCacheEntry {
+@@ -934,7 +935,13 @@ export class ProviderSnapshotManager {
      const parent = input.parent ? this.resolveParent(input.parent) : null;
      return definition.resolveCreateConfig({
        provider: input.provider,
@@ -1227,7 +1233,7 @@ index c11c55ea5389d228c2d89bbb6d3181ef9be0b7e8..030a42a90b41d39b2e1dbb640fb5f7f7
        providerOptions: input.providerOptions,
        parent,
        unattended: input.unattended || parent?.isUnattended === true,
-@@ -1518,9 +1525,14 @@ export class ProviderSnapshotManager {
+@@ -1697,9 +1704,14 @@ export class ProviderSnapshotManager {
          const result = binding?.key
            ? this.catalogs.get(binding.key)?.get(provider)?.result
            : undefined;
@@ -1244,10 +1250,10 @@ index c11c55ea5389d228c2d89bbb6d3181ef9be0b7e8..030a42a90b41d39b2e1dbb640fb5f7f7
        const previous = target.snapshot;
        if (sameSnapshotRecords(previous.records, records)) continue;
 diff --git a/packages/server/src/server/bootstrap.ts b/packages/server/src/server/bootstrap.ts
-index f75551f0ff54843462bee187d506e8e7576c1073..0f16c9d447d7f2fff79542fe599220560658c552 100644
+index 4468b95b8018993597254b56c02860675a167d26..ff71baaf133aa785844ea64f88031fb1258eedb4 100644
 --- a/packages/server/src/server/bootstrap.ts
 +++ b/packages/server/src/server/bootstrap.ts
-@@ -200,6 +200,10 @@ import { WorkspaceAutoName } from "./workspace-auto-name.js";
+@@ -222,6 +222,10 @@ import { WorkspaceAutoName } from "./workspace-auto-name.js";
  import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
  import { workspaceIdsOnCheckout } from "./workspace-directory.js";
  import { configureGitProcessPolicy } from "../utils/run-git-command.js";
@@ -1258,7 +1264,7 @@ index f75551f0ff54843462bee187d506e8e7576c1073..0f16c9d447d7f2fff79542fe59922056
  import { resolveGitProcessPolicy } from "../utils/git-process-scheduler.js";
  import { resolveFirstAgentPromptTitle } from "./agent/create-agent-title.js";
  import {
-@@ -408,6 +412,7 @@ export interface PaseoDaemonConfig {
+@@ -432,6 +436,7 @@ export interface PaseoDaemonConfig {
      instructions?: string;
    };
    providerOverrides?: Record<string, ProviderOverride>;
@@ -1266,7 +1272,7 @@ index f75551f0ff54843462bee187d506e8e7576c1073..0f16c9d447d7f2fff79542fe59922056
    log?: PersistedConfig["log"];
    onLifecycleIntent?: (intent: DaemonLifecycleIntent) => void;
    pushNotificationSender?: PushNotificationSender;
-@@ -552,6 +557,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
+@@ -588,6 +593,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
      pluginsEnabled: config.pluginsEnabled ?? false,
      plugins: config.plugins ?? {},
      skills: { selection: config.skillSelection },
@@ -1274,7 +1280,7 @@ index f75551f0ff54843462bee187d506e8e7576c1073..0f16c9d447d7f2fff79542fe59922056
    };
  
    if (config.terminalProfiles !== undefined) {
-@@ -617,6 +623,7 @@ export async function createPaseoDaemon(
+@@ -703,6 +709,7 @@ async function assemblePaseoDaemon({
        },
      },
    });
@@ -1283,11 +1289,11 @@ index f75551f0ff54843462bee187d506e8e7576c1073..0f16c9d447d7f2fff79542fe59922056
    void orchestrationSkills.autoUpdate().catch((error) => {
      logger.error({ err: error }, "Failed to maintain orchestration skills at startup");
 diff --git a/packages/server/src/server/config.ts b/packages/server/src/server/config.ts
-index b5736e6a300d46e57e76cbd69650549ce3b050f7..694223e873894778f0d4ae64104c978fcacc17c3 100644
+index 1dc39c29792742e3f6b14b74b4a58d78fd9cdafc..dd790b4b7709401e3f5f9d7e73e0619c372cbe09 100644
 --- a/packages/server/src/server/config.ts
 +++ b/packages/server/src/server/config.ts
-@@ -532,6 +532,12 @@ function resolveBrowserToolsEnabled(persisted: ReturnType<typeof loadPersistedCo
-   return persisted.daemon?.browserTools?.enabled ?? false;
+@@ -551,6 +551,12 @@ function resolveToolsConfig(
+   };
  }
  
 +function resolveWorktreeDefaultSetup(
@@ -1299,7 +1305,7 @@ index b5736e6a300d46e57e76cbd69650549ce3b050f7..694223e873894778f0d4ae64104c978f
  /**
   * Both profile lists stay `undefined` when absent rather than defaulting to an
   * empty array: for terminal profiles that is what selects the built-in
-@@ -602,6 +608,7 @@ export type ResolvedDaemonSettings = Pick<
+@@ -628,6 +634,7 @@ export type ResolvedDaemonSettings = Pick<
    | "providerCatalogRefreshTimeoutMs"
    | "metadataGeneration"
    | "providerOverrides"
@@ -1307,7 +1313,7 @@ index b5736e6a300d46e57e76cbd69650549ce3b050f7..694223e873894778f0d4ae64104c978f
  >;
  
  export function resolveConfigFromPersisted(
-@@ -692,6 +699,7 @@ export function resolveReloadableConfig(
+@@ -718,6 +725,7 @@ export function resolveReloadableConfig(
      providerOverrides: extractProviderOverrides(
        persisted.agents?.providers as Record<string, unknown> | undefined,
      ),
@@ -1316,10 +1322,10 @@ index b5736e6a300d46e57e76cbd69650549ce3b050f7..694223e873894778f0d4ae64104c978f
    };
  }
 diff --git a/packages/server/src/server/daemon-config-store.test.ts b/packages/server/src/server/daemon-config-store.test.ts
-index d7cfc687ee8eadddf635dde62a75616ce0787f19..0dbedbb150702c52c820b184ec85f71492a644e3 100644
+index 5b40f61eac110a9cbc63d46f4601680e5ab24c31..09c6b4c10b0602af36e8b08a7ef807a8df3b84de 100644
 --- a/packages/server/src/server/daemon-config-store.test.ts
 +++ b/packages/server/src/server/daemon-config-store.test.ts
-@@ -1196,6 +1196,74 @@ describe("DaemonConfigStore", () => {
+@@ -1249,6 +1249,74 @@ describe("DaemonConfigStore", () => {
      expect(loadPersistedConfig(paseoHome).agents?.providers?.pi).not.toHaveProperty("shownModels");
    });
  
@@ -1395,13 +1401,13 @@ index d7cfc687ee8eadddf635dde62a75616ce0787f19..0dbedbb150702c52c820b184ec85f714
      const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
      tempDirs.push(paseoHome);
 diff --git a/packages/server/src/server/daemon-config-store.ts b/packages/server/src/server/daemon-config-store.ts
-index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6bbee72f90 100644
+index 9357ec83b0193f414e01ba7bc2ed4601652c196d..2f93b976182d4aac89fe44726bb089bdd3fca3c2 100644
 --- a/packages/server/src/server/daemon-config-store.ts
 +++ b/packages/server/src/server/daemon-config-store.ts
-@@ -21,6 +21,10 @@ import {
- import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
+@@ -22,6 +22,10 @@ import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
  import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
  import { mergeSpeechSettingsPatch, type SpeechSettingsOwner } from "./speech/speech-settings.js";
+ import { resolveDaemonToolsFromMutableConfig } from "./tools-config.js";
 +import {
 +  mergeWorktreeDefaultSetup,
 +  worktreeDefaultSetupField,
@@ -1409,7 +1415,7 @@ index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6b
  
  export type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
  
-@@ -48,6 +52,7 @@ interface SupportedMutableConfigPatch {
+@@ -60,6 +64,7 @@ interface SupportedMutableConfigPatch {
    pluginsEnabled?: boolean;
    plugins?: MutableDaemonConfig["plugins"];
    features?: SpeechSettingsPatch;
@@ -1417,7 +1423,7 @@ index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6b
  }
  
  const SPEECH_PERSISTED_PATHS = ["features.dictation", "features.voiceMode"];
-@@ -310,6 +315,7 @@ const RELOADABLE_PATHS = [
+@@ -327,6 +332,7 @@ const RELOADABLE_PATHS = [
    "agents.metadataGeneration",
    "agents.skills.selection",
    "pluginsEnabled",
@@ -1425,15 +1431,15 @@ index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6b
  ] as const;
  
  const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
-@@ -338,6 +344,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
+@@ -360,6 +366,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
    ["agents.metadataGeneration", "metadataGeneration"],
    ["agents.skills.selection", "skills.selection"],
    ["pluginsEnabled", "pluginsEnabled"],
 +  ["worktrees.defaultSetup", "worktreeDefaultSetup"],
  ]);
  
- function pathBelongsTo(path: string, owner: string): boolean {
-@@ -433,6 +440,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
+ // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
+@@ -552,6 +559,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
      ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
      ...(patch.plugins !== undefined ? { plugins: patch.plugins } : {}),
      ...(patch.features !== undefined ? { features: patch.features } : {}),
@@ -1441,10 +1447,10 @@ index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6b
    };
  }
  
-@@ -910,6 +918,9 @@ function mergeMutablePatchIntoPersistedConfig(params: {
-     ...withSpeech,
-     ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
-     ...(patch.plugins !== undefined ? { plugins: patch.plugins } : {}),
+@@ -1095,6 +1103,9 @@ function mergeMutablePatchIntoPersistedConfig(params: {
+           }),
+         }
+       : {}),
 +    ...(patch.worktreeDefaultSetup !== undefined
 +      ? { worktrees: mergeWorktreeDefaultSetup(persisted.worktrees, patch.worktreeDefaultSetup) }
 +      : {}),
@@ -1452,7 +1458,7 @@ index 080770ec43de79de33ca68e8a818691d0010c05b..bb8bc80a1248c56a36e725684a4c9a6b
      ...(agents ? { agents } : { agents: undefined }),
    } as PersistedConfig;
 diff --git a/packages/server/src/server/persisted-config.ts b/packages/server/src/server/persisted-config.ts
-index 97fe84ca6b033867a20616a18cc56a4d79b19838..27cef97b9234299cb7f2c52310623b478af56fa4 100644
+index be35f19c90147bcbcaaf79438457c18bbba84fb1..75a75bb7d1815848c547eb8298027bec87231abc 100644
 --- a/packages/server/src/server/persisted-config.ts
 +++ b/packages/server/src/server/persisted-config.ts
 @@ -82,6 +82,7 @@ const WorktreesConfigSchema = z
@@ -1464,13 +1470,13 @@ index 97fe84ca6b033867a20616a18cc56a4d79b19838..27cef97b9234299cb7f2c52310623b47
    .strict();
  
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index e459ec95c6ecbf73f9958b2eea56b949db016c07..c5a01c8ff39366bf8abd9ba357d7c66a33fd0b8b 100644
+index 02458cec6ae9328104d17c8f27ecd461f05e251a..778e7647450ae651d9d14b4f6dad01510ca1fadf 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2370,6 +2370,10 @@ export class VoiceAssistantWebSocketServer {
-         providerShownModels: true,
-         // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
+@@ -2747,6 +2747,10 @@ export class VoiceAssistantWebSocketServer {
          uploadedImageAttachments: true,
+         // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
+         daemonPasswordManagement: true,
 +        // COMPAT(providerDefaultMode): added in v0.14.0, remove gate after 2027-05-02.
 +        providerDefaultMode: true,
 +        // COMPAT(worktreeDefaultSetup): added in v0.14.0, remove gate after 2027-05-02.
@@ -1642,7 +1648,7 @@ index 0000000000000000000000000000000000000000..cd5dfc6e898c8ec7f37c0e0df2a58efd
 +  return value !== undefined ? { worktreeDefaultSetup: value } : {};
 +}
 diff --git a/packages/server/src/utils/worktree.ts b/packages/server/src/utils/worktree.ts
-index 7a40153dde1307d1fed744d744b2e2b346a8d733..f29a5395c73d2741424b6f583f2a7f440bfdde27 100644
+index 68776e960785e2b6ee0e8e6e9b55dcb8f0586c86..7677aabea616c8d4867a52b10f5e6c301b62a6bc 100644
 --- a/packages/server/src/utils/worktree.ts
 +++ b/packages/server/src/utils/worktree.ts
 @@ -13,6 +13,7 @@ import {
@@ -1653,7 +1659,7 @@ index 7a40153dde1307d1fed744d744b2e2b346a8d733..f29a5395c73d2741424b6f583f2a7f44
  export {
    PaseoConfigRawSchema,
    PaseoLifecycleCommandRawSchema,
-@@ -365,7 +366,8 @@ async function readPaseoConfigOrThrow(repoRoot: string): Promise<PaseoConfig | n
+@@ -371,7 +372,8 @@ async function readPaseoConfigOrThrow(repoRoot: string): Promise<PaseoConfig | n
  }
  
  export async function getWorktreeSetupCommands(repoRoot: string): Promise<string[]> {
@@ -1664,10 +1670,10 @@ index 7a40153dde1307d1fed744d744b2e2b346a8d733..f29a5395c73d2741424b6f583f2a7f44
  
  export async function getWorktreeTeardownCommands(repoRoot: string): Promise<string[]> {
 diff --git a/packages/website/public/schemas/paseo.config.v1.json b/packages/website/public/schemas/paseo.config.v1.json
-index 4c397bf4a3aa116d11b19216c79d583e856e04c6..8cae576a218e3b92c49a2853ae6f545748691e82 100644
+index f13ba2f6aafab87a73508d751c3d2446c88d983e..6f5969e172008e97c6fad2f1de9cf2216fa73355 100644
 --- a/packages/website/public/schemas/paseo.config.v1.json
 +++ b/packages/website/public/schemas/paseo.config.v1.json
-@@ -356,6 +356,12 @@
+@@ -384,6 +384,12 @@
              }
            },
            "additionalProperties": false
@@ -1680,7 +1686,7 @@ index 4c397bf4a3aa116d11b19216c79d583e856e04c6..8cae576a218e3b92c49a2853ae6f5457
          }
        },
        "additionalProperties": false
-@@ -530,6 +536,17 @@
+@@ -558,6 +564,17 @@
                },
                "order": {
                  "type": "number"

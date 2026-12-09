@@ -291,7 +291,7 @@ index 0000000000000000000000000000000000000000..1ab72b96a3f992e4cd71f6aa31ebf757
 +  return isConnected ? (query.data ?? NONE) : NONE;
 +}
 diff --git a/packages/app/src/composer/pull-request-pills.tsx b/packages/app/src/composer/pull-request-pills.tsx
-index e15f6aedffabad1c444199f27d788aa16307be84..3c8cf3ab48ee5ef3724b365e3d2bcde35fe4eb13 100644
+index da485c78d4f7e121b05e3eec616ea92fdf58d9a2..4d5de177ddabdfb5ef83fb53cea96793de461354 100644
 --- a/packages/app/src/composer/pull-request-pills.tsx
 +++ b/packages/app/src/composer/pull-request-pills.tsx
 @@ -7,11 +7,13 @@ import { CheckIndicator } from "@/components/sidebar/workspace-meta-row/check-in
@@ -440,18 +440,18 @@ index e15f6aedffabad1c444199f27d788aa16307be84..3c8cf3ab48ee5ef3724b365e3d2bcde3
      </PressHighlight>
    );
 diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
-index 34f8b880948b41a1027a6c2a8f8c80f64479b510..1e0497b3f995c6a5613356d4e22944797546d39f 100644
+index cec7af54f360307ea2c85cebde9390e26b5a5381..b3c52b41dc3cd70b03e2771c56354f821fb67364 100644
 --- a/packages/client/src/daemon-client-core.ts
 +++ b/packages/client/src/daemon-client-core.ts
-@@ -127,6 +127,7 @@ import type {
+@@ -142,6 +142,7 @@ import type {
    DaemonGetHostStatsResponse,
    DaemonAppHostRegistryGetResponse,
    DaemonAppHostRegistrySetResponse,
 +  AgentPullRequestsListResponse,
    DaemonGetPairingOfferResponse,
    DaemonConfigReloadResponse,
-   DiagnosticsResponse,
-@@ -6330,6 +6331,16 @@ export class DaemonClientCore {
+   DaemonAuthPasswordSetResponse,
+@@ -6908,6 +6909,16 @@ export class DaemonClientCore {
      }
    }
  
@@ -469,10 +469,10 @@ index 34f8b880948b41a1027a6c2a8f8c80f64479b510..1e0497b3f995c6a5613356d4e2294479
      this.requireDaemonConfigReloadSupport();
      return this.sendNamespacedCorrelatedSessionRequest({
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6e4bb16e6 100644
+index becdf0dedffe2c33cf862470e9d1f980e0bdfde6..e35ce9df8b5c0972eae40e79f25b9f277ef2c7dd 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -1642,6 +1642,13 @@ export const DaemonAppHostRegistrySetRequestSchema = z.object({
+@@ -1716,6 +1716,13 @@ export const DaemonAppHostRegistrySetRequestSchema = z.object({
    baseRevision: z.number(),
  });
  
@@ -486,15 +486,15 @@ index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6
  export const DaemonGetPairingOfferRequestSchema = z.object({
    type: z.literal("daemon.get_pairing_offer.request"),
    requestId: z.string(),
-@@ -3740,6 +3747,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+@@ -3932,6 +3939,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetHostStatsRequestSchema,
    DaemonAppHostRegistryGetRequestSchema,
    DaemonAppHostRegistrySetRequestSchema,
 +  AgentPullRequestsListRequestSchema,
    DaemonGetPairingOfferRequestSchema,
    DaemonConfigReloadRequestSchema,
-   HubManagementDaemonConnectRequestSchema,
-@@ -4375,6 +4383,8 @@ export const ServerInfoStatusPayloadSchema = z
+   DaemonAuthPasswordSetRequestSchema,
+@@ -4600,6 +4608,8 @@ export const ServerInfoStatusPayloadSchema = z
          hostStats: z.boolean().optional(),
          // COMPAT(appHostRegistry): added in v0.15.4, remove gate after 2027-05-16.
          appHostRegistry: z.boolean().optional(),
@@ -503,7 +503,7 @@ index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6
        })
        .optional(),
    })
-@@ -5797,6 +5807,50 @@ export const DaemonAppHostRegistrySetResponseSchema = z.object({
+@@ -6106,6 +6116,50 @@ export const DaemonAppHostRegistrySetResponseSchema = z.object({
      .passthrough(),
  });
  
@@ -554,15 +554,15 @@ index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6
  export const DaemonGetStatusResponseSchema = z.object({
    type: z.literal("daemon.get_status.response"),
    payload: z
-@@ -8088,6 +8142,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+@@ -8462,6 +8516,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetHostStatsResponseSchema,
    DaemonAppHostRegistryGetResponseSchema,
    DaemonAppHostRegistrySetResponseSchema,
 +  AgentPullRequestsListResponseSchema,
    DaemonGetPairingOfferResponseSchema,
    DaemonConfigReloadResponseSchema,
-   HubManagementDaemonConnectResponseSchema,
-@@ -8368,6 +8423,8 @@ export type DaemonAppHostRegistryGetResponse = z.infer<
+   DaemonAuthPasswordSetResponseSchema,
+@@ -8752,6 +8807,8 @@ export type DaemonAppHostRegistryGetResponse = z.infer<
  export type DaemonAppHostRegistrySetResponse = z.infer<
    typeof DaemonAppHostRegistrySetResponseSchema
  >;
@@ -570,10 +570,10 @@ index 34cbfa149ed5dfe31d19f610e0a930183fd6f828..c9a5d08d62eea2e5daa6fe7938d1aba6
 +export type AgentPullRequestsListResponse = z.infer<typeof AgentPullRequestsListResponseSchema>;
  export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
  export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
- export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
+ export type DaemonAuthPasswordSetRequest = z.infer<typeof DaemonAuthPasswordSetRequestSchema>;
 diff --git a/packages/server/src/server/agent-pull-requests/index.test.ts b/packages/server/src/server/agent-pull-requests/index.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..349bb6b4a8cac178eadf6ab965c15cabb32439e6
+index 0000000000000000000000000000000000000000..7cd4380cfaeb6bae445ab29da01ec6536f49784a
 --- /dev/null
 +++ b/packages/server/src/server/agent-pull-requests/index.test.ts
 @@ -0,0 +1,210 @@
@@ -673,7 +673,7 @@ index 0000000000000000000000000000000000000000..349bb6b4a8cac178eadf6ab965c15cab
 +        return () => undefined;
 +      },
 +      getAgent: (id: string) => (world.live.get(id) as ManagedAgent | undefined) ?? null,
-+      getTimeline: () => {
++      getTimeline: async () => {
 +        throw new Error("not loaded");
 +      },
 +    },
@@ -789,7 +789,7 @@ index 0000000000000000000000000000000000000000..349bb6b4a8cac178eadf6ab965c15cab
 +});
 diff --git a/packages/server/src/server/agent-pull-requests/index.ts b/packages/server/src/server/agent-pull-requests/index.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..76268d37cd9c1040632909269df785604d54638a
+index 0000000000000000000000000000000000000000..3e15aa2c2900b90da487a365f224323f5d342697
 --- /dev/null
 +++ b/packages/server/src/server/agent-pull-requests/index.ts
 @@ -0,0 +1,401 @@
@@ -991,11 +991,11 @@ index 0000000000000000000000000000000000000000..76268d37cd9c1040632909269df78560
 +  }
 +
 +  /** Reads a loaded agent's history once, for links created before the daemon started watching. */
-+  private scanTimeline(agentId: string): void {
++  private async scanTimeline(agentId: string): Promise<void> {
 +    if (this.scannedAgents.has(agentId)) return;
 +    let items: AgentTimelineItem[];
 +    try {
-+      items = this.options.agentManager.getTimeline(agentId);
++      items = await this.options.agentManager.getTimeline(agentId);
 +    } catch {
 +      // Not loaded: its links, if any, were saved when it ran.
 +      return;
@@ -1021,7 +1021,7 @@ index 0000000000000000000000000000000000000000..76268d37cd9c1040632909269df78560
 +      if (!agent.archivedAt) {
 +        const entry = checkouts.get(resolve(agent.cwd));
 +        if (entry) held.push({ ...entry, agentId: agent.id });
-+        this.scanTimeline(agent.id);
++        await this.scanTimeline(agent.id);
 +      }
 +      for (const link of this.store.linksOf(agent.id)) {
 +        // A link to a checked-out branch's change request needs no second read.
@@ -1475,18 +1475,18 @@ index 0000000000000000000000000000000000000000..f9be6fce3618894271b73368d43538da
 +  }
 +}
 diff --git a/packages/server/src/server/authorization/operation-permissions.ts b/packages/server/src/server/authorization/operation-permissions.ts
-index 02f7dcc26d42a732be72665b298a72966ec8f749..745149f12c0019cfa72f5cb045df2a9054cea469 100644
+index 02b6d8b1874ffcc3c2937356168251113d982d50..fdc3fd8c0e8e409b255e5dec78603b3f756769e9 100644
 --- a/packages/server/src/server/authorization/operation-permissions.ts
 +++ b/packages/server/src/server/authorization/operation-permissions.ts
-@@ -24,6 +24,7 @@ const INBOUND_PERMISSION = {
+@@ -28,6 +28,7 @@ const INBOUND_PERMISSION = {
    "agent.detach.request": "workspace.write",
    "agent.fork_context.request": "workspace.read",
    "agent.provider_subagents.list.request": "workspace.read",
 +  "agent.pull_requests.list.request": "workspace.read",
    "agent.background_work.list.request": "workspace.read",
    "agent.background_work.stop.request": ["workspace.write", "hub.execute"],
-   "agent.provider_subagents.timeline.get.request": "workspace.read",
-@@ -279,6 +280,7 @@ const OUTBOUND_PERMISSION = {
+   "agent.queue.sync.request": "workspace.read",
+@@ -291,6 +292,7 @@ const OUTBOUND_PERMISSION = {
    "agent.detach.response": "workspace.write",
    "agent.fork_context.response": "workspace.read",
    "agent.provider_subagents.list.response": "workspace.read",
@@ -1495,10 +1495,10 @@ index 02f7dcc26d42a732be72665b298a72966ec8f749..745149f12c0019cfa72f5cb045df2a90
    "agent.provider_subagents.update": "workspace.read",
    "agent.background_work.list.response": "workspace.read",
 diff --git a/packages/server/src/server/bootstrap.ts b/packages/server/src/server/bootstrap.ts
-index 0f16c9d447d7f2fff79542fe599220560658c552..54d80d8bb67b810d75f9ad9deacd1508ff797104 100644
+index ff71baaf133aa785844ea64f88031fb1258eedb4..007ebd827c242ebe8709584ba19dfdfe0adc2578 100644
 --- a/packages/server/src/server/bootstrap.ts
 +++ b/packages/server/src/server/bootstrap.ts
-@@ -146,6 +146,7 @@ import {
+@@ -168,6 +168,7 @@ import {
  } from "./workspace-archive-service.js";
  import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
  import { setupAutoArchiveOnMerge } from "./auto-archive-on-merge/index.js";
@@ -1506,7 +1506,7 @@ index 0f16c9d447d7f2fff79542fe599220560658c552..54d80d8bb67b810d75f9ad9deacd1508
  import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
  import type { TerminalManager } from "../terminal/terminal-manager.js";
  import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
-@@ -1220,6 +1221,14 @@ export async function createPaseoDaemon(
+@@ -1316,6 +1317,14 @@ async function assemblePaseoDaemon({
      emitWorkspaceUpdatesForWorkspaceIds: emitWorkspaceUpdatesExternal,
    });
  
@@ -1520,20 +1520,20 @@ index 0f16c9d447d7f2fff79542fe599220560658c552..54d80d8bb67b810d75f9ad9deacd1508
 +
    const createPaseoWorktreeForTools = async (
      input: Parameters<typeof createPaseoWorktreeWorkflow>[1],
-     serviceOptions?: Parameters<typeof createPaseoWorktreeWorkflow>[2],
-@@ -2069,6 +2078,7 @@ export async function createPaseoDaemon(
-     await finishSubscriptions.close();
-     await wsServer?.agentMessages.close();
-     agentManager.prepareForShutdown();
-+    await agentPullRequests.stop();
-     await restartRecovery.captureRunningAgents();
-     await closeAllAgents(logger, agentManager);
-     await withTimeout({
+   ) => {
+@@ -2223,6 +2232,7 @@ async function assemblePaseoDaemon({
+         logger.warn({ err: error }, "Agent message dispatches did not finish before shutdown"),
+       );
+       agentManager.prepareForShutdown();
++      await agentPullRequests.stop();
+       await restartRecovery.captureRunningAgents();
+       await closeAllAgents(logger, agentManager);
+       await withTimeout({
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5..8f8dcd3cc9015006946e97add813e09d8403da8e 100644
+index 06efeb61571198d4428a934b1f2a378439a0cf78..0ddbba20909f797fb5b71d2556c521d919304ae3 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -334,6 +334,7 @@ import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dis
+@@ -364,6 +364,7 @@ import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dis
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
  import { readHostStats } from "./host-stats.js";
  import { handleAppHostRegistryRequest } from "./app-host-registry.js";
@@ -1541,7 +1541,7 @@ index d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5..8f8dcd3cc9015006946e97add813e09d
  
  type ProviderSubagentManagerEvent = Extract<
    AgentManagerEvent,
-@@ -3788,6 +3789,9 @@ export class Session {
+@@ -3949,6 +3950,9 @@ export class Session {
        case "daemon.app_host_registry.set.request":
          this.emit(await handleAppHostRegistryRequest(this.paseoHome, msg));
          return;
@@ -1552,10 +1552,10 @@ index d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5..8f8dcd3cc9015006946e97add813e09d
          this.pushNotifications.revoke(msg.token);
          if (this.currentClientMetadata().pushToken?.trim() === msg.token.trim()) {
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 0196c3662159e25826a2320fa3abb87efa5d289e..ce016a428bbe8be4199d43a44e0b6b0001a0dd8e 100644
+index c96cc2c251765ebb97f5f4a5220e22e4be8b907c..a27be9ae3a124b1cbb74ae3829a8e855dfcd92f2 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2379,6 +2379,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2756,6 +2756,8 @@ export class VoiceAssistantWebSocketServer {
          hostStats: true,
          // COMPAT(appHostRegistry): added in v0.15.4, remove gate after 2027-05-16.
          appHostRegistry: true,

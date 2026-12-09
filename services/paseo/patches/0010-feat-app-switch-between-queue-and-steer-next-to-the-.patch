@@ -12,28 +12,28 @@ interrupt can still be picked in Settings and the switch shows it.
 
 Fork-Change: F-16
 ---
- packages/app/src/composer/index.tsx           |  13 ++-
+ packages/app/src/composer/index.tsx           |  13 +-
  .../composer/send-behavior-switch-model.ts    |   6 +
- .../src/composer/send-behavior-switch.test.ts |  13 +++
- .../app/src/composer/send-behavior-switch.tsx | 110 ++++++++++++++++++
- 4 files changed, 141 insertions(+), 1 deletion(-)
+ .../src/composer/send-behavior-switch.test.ts |  13 ++
+ .../app/src/composer/send-behavior-switch.tsx | 112 ++++++++++++++++++
+ 4 files changed, 143 insertions(+), 1 deletion(-)
  create mode 100644 packages/app/src/composer/send-behavior-switch-model.ts
  create mode 100644 packages/app/src/composer/send-behavior-switch.test.ts
  create mode 100644 packages/app/src/composer/send-behavior-switch.tsx
 
 diff --git a/packages/app/src/composer/index.tsx b/packages/app/src/composer/index.tsx
-index 9cd636fccc1ed9ccfe1d615943d7a5f0dfe7c020..91d39c4b42a7dd105adbfe52f32ebb8944c33f52 100644
+index 08a99b3701a99f6d0e028db8aea791a17e0e1108..cd52424b9b48b3a45e6130f15ab3200e233c9f02 100644
 --- a/packages/app/src/composer/index.tsx
 +++ b/packages/app/src/composer/index.tsx
-@@ -132,6 +132,7 @@ import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
- import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
- import { useIsInputLive } from "./input/use-input-live";
+@@ -145,6 +145,7 @@ import { useIsInputLive } from "./input/use-input-live";
+ import type { MessageInputKeyboardActionKind } from "./input/state";
  import { resolveActiveSendBehavior } from "./input/state";
+ import type { ActionDeclined, ActionInvocation } from "@/actions";
 +import { SendBehaviorSwitch } from "./send-behavior-switch";
- import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
- import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
- import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
-@@ -2272,6 +2273,16 @@ function ComposerContentImpl({
+ import { submitAgentInput } from "@/composer/submit";
+ import { ComposerRecall } from "@/composer/recall";
+ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
+@@ -2233,6 +2234,16 @@ function ComposerContentImpl({
        controlSizing,
      ],
    );
@@ -49,16 +49,16 @@ index 9cd636fccc1ed9ccfe1d615943d7a5f0dfe7c020..91d39c4b42a7dd105adbfe52f32ebb89
 +  );
  
    const hasGithubAttachment = useMemo(
-     () =>
-@@ -2667,7 +2678,7 @@ function ComposerContentImpl({
-                   autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
-                   disabled={isSubmitLoading}
-                   leftContent={leftContent}
--                  beforeVoiceContent={beforeVoiceContent}
-+                  beforeVoiceContent={beforeVoiceWithSendBehavior}
-                   voiceModeContent={voiceModeContent}
-                   activeActionContent={activeActionContent}
-                   voiceServerId={serverId}
+     () => selectedAttachments.some((attachment) => forgeItemKey(attachment) !== null),
+@@ -2590,7 +2601,7 @@ function ComposerContentImpl({
+         autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
+         disabled={isSubmitLoading}
+         leftContent={leftContent}
+-        beforeVoiceContent={beforeVoiceContent}
++        beforeVoiceContent={beforeVoiceWithSendBehavior}
+         voiceModeContent={voiceModeContent}
+         activeActionContent={activeActionContent}
+         voiceServerId={serverId}
 diff --git a/packages/app/src/composer/send-behavior-switch-model.ts b/packages/app/src/composer/send-behavior-switch-model.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6f5fd1928aea70a4306204c77207ca75ab64560
@@ -92,15 +92,17 @@ index 0000000000000000000000000000000000000000..01d52854ad4bbd9e4776852cf8f3fd98
 +});
 diff --git a/packages/app/src/composer/send-behavior-switch.tsx b/packages/app/src/composer/send-behavior-switch.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc9b061cf20e08d00008a7544ef86adea37e15af
+index 0000000000000000000000000000000000000000..572beb1f1ec5027863ff293928ef8c326b40c971
 --- /dev/null
 +++ b/packages/app/src/composer/send-behavior-switch.tsx
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,112 @@
 +import { useCallback } from "react";
 +import { Text, View, type PressableStateCallbackType } from "react-native";
 +import { useTranslation } from "react-i18next";
 +import { StyleSheet, withUnistyles } from "react-native-unistyles";
-+import { ListEnd, Navigation, Zap } from "lucide-react-native";
++import ListEnd from "lucide-react-native/icons/list-end";
++import Navigation from "lucide-react-native/icons/navigation";
++import Zap from "lucide-react-native/icons/zap";
 +import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 +import { useAppSettings } from "@/hooks/use-settings";
 +import { nextSendBehavior } from "./send-behavior-switch-model";

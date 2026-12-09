@@ -96,7 +96,7 @@ index 5839547509f6be927268762bb1c38900bfb1a4fe..51d8f4ae5a150e827cc59f34611b6a54
        ).toBeVisible({ timeout: 30_000 });
      } finally {
 diff --git a/packages/app/src/components/sidebar-workspace-list.tsx b/packages/app/src/components/sidebar-workspace-list.tsx
-index 33cd8507f802900efe1fcdcc1eae4209af3660ed..7bc41eefdfaa28e545611dd6dc773784e251a392 100644
+index 9c9ef496f7a5888ee3ecdfa4854028661d7cf001..9de14f522ee41970d062c75e1d8086fc722771bd 100644
 --- a/packages/app/src/components/sidebar-workspace-list.tsx
 +++ b/packages/app/src/components/sidebar-workspace-list.tsx
 @@ -32,7 +32,7 @@ import {
@@ -108,15 +108,15 @@ index 33cd8507f802900efe1fcdcc1eae4209af3660ed..7bc41eefdfaa28e545611dd6dc773784
  import type { Theme } from "@/styles/theme";
  import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
  import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
-@@ -132,7 +132,6 @@ import {
+@@ -138,7 +138,6 @@ import {
    SidebarWorkspaceTrailingContent,
    useSidebarWorkspaceTrailing,
  } from "@/components/sidebar/workspace-trailing";
 -import { DensityIcon } from "@/components/ui/density-icon";
  import { PressHighlight } from "@/components/ui/press-highlight";
  import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
- import { Shortcut } from "@/components/ui/shortcut";
-@@ -807,73 +806,6 @@ function NewWorktreeButton({
+ import type { ShortcutKey } from "@/utils/format-shortcut";
+@@ -809,73 +808,6 @@ function NewWorktreeButton({
    );
  }
  
@@ -190,7 +190,7 @@ index 33cd8507f802900efe1fcdcc1eae4209af3660ed..7bc41eefdfaa28e545611dd6dc773784
  function ProjectHeaderRow({
    project,
    displayName,
-@@ -1833,15 +1765,6 @@ function ProjectBlock({
+@@ -1836,15 +1768,6 @@ function ProjectBlock({
            ) : null}
          </>
        );
@@ -206,7 +206,7 @@ index 33cd8507f802900efe1fcdcc1eae4209af3660ed..7bc41eefdfaa28e545611dd6dc773784
      }
    }
  
-@@ -2710,51 +2633,6 @@ const styles = StyleSheet.create((theme) => ({
+@@ -2712,51 +2635,6 @@ const styles = StyleSheet.create((theme) => ({
      paddingBottom: theme.spacing[3],
    },
    workspaceListContainer: {},
@@ -232,7 +232,7 @@ index 33cd8507f802900efe1fcdcc1eae4209af3660ed..7bc41eefdfaa28e545611dd6dc773784
 -    backgroundColor: theme.colors.surfaceSidebarHover,
 -  },
 -  newWorkspaceGhostRowPressed: {
--    backgroundColor: theme.colors.surface2,
+-    backgroundColor: theme.colors.surfaceSidebarSelected,
 -  },
 -  // The width of a workspace row's status slot, so the label lands on the same rail as the
 -  // titles above it.

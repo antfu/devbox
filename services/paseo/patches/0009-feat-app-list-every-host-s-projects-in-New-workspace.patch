@@ -19,10 +19,10 @@ Fork-Change: F-15
  5 files changed, 146 insertions(+), 6 deletions(-)
 
 diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
-index f4f2e0e9555cd7f0d71dcbd3dda6c5a8b3882559..ee600df6c59d1fa6c67b6494cd8fc7811722f31c 100644
+index d4b2324188393ec82b5bbabe1b8f68af412b39ca..15c3f3a6ea034989c3f056a4dbe9632410025c5f 100644
 --- a/packages/app/src/screens/new-workspace-screen.tsx
 +++ b/packages/app/src/screens/new-workspace-screen.tsx
-@@ -1071,6 +1071,7 @@ export function NewWorkspaceScreen({
+@@ -1066,6 +1066,7 @@ export function NewWorkspaceScreen({
      routeProjectContextViewKey,
      lastActiveProject,
      allowAllProjects: supportsWorkspaceMultiplicity,

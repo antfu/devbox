@@ -18,7 +18,7 @@ the clone name step on hosts that advertise the flag.
 Fork-Change: F-6
 ---
  .../app/src/add-project-flow/clone-tab.tsx    | 69 +++++++++++++--
- .../app/src/add-project-flow/existing-tab.tsx | 66 +++++++++++---
+ .../app/src/add-project-flow/existing-tab.tsx | 65 ++++++++++++--
  packages/app/src/add-project-flow/index.tsx   |  9 ++
  .../app/src/add-project-flow/model.test.ts    |  3 +-
  packages/app/src/add-project-flow/model.ts    | 25 +++++-
@@ -38,14 +38,14 @@ Fork-Change: F-6
  .../src/server/project-clone-directory.ts     | 18 ++++
  packages/server/src/server/session.ts         |  9 +-
  .../server/src/server/websocket-server.ts     |  2 +
- 21 files changed, 526 insertions(+), 55 deletions(-)
+ 21 files changed, 526 insertions(+), 54 deletions(-)
  create mode 100644 packages/app/src/add-project-flow/project-name.test.ts
  create mode 100644 packages/app/src/add-project-flow/project-name.ts
  create mode 100644 packages/server/src/server/project-clone-directory.test.ts
  create mode 100644 packages/server/src/server/project-clone-directory.ts
 
 diff --git a/packages/app/src/add-project-flow/clone-tab.tsx b/packages/app/src/add-project-flow/clone-tab.tsx
-index 03563dfbcaa801aab57ca3a6b63ccf2ba7ce860d..4bb3fb1e09953fce3f201927cdf9851176cf96f0 100644
+index 03563dfbcaa801aab57ca3a6b63ccf2ba7ce860d..34d6746aea63d15e97e6d1f5f4865b267c26cf60 100644
 --- a/packages/app/src/add-project-flow/clone-tab.tsx
 +++ b/packages/app/src/add-project-flow/clone-tab.tsx
 @@ -1,6 +1,7 @@
@@ -53,7 +53,7 @@ index 03563dfbcaa801aab57ca3a6b63ccf2ba7ce860d..4bb3fb1e09953fce3f201927cdf98511
 -import { View } from "react-native";
 +import { Text, View } from "react-native";
  import { StyleSheet, withUnistyles } from "react-native-unistyles";
-+import { Tag } from "lucide-react-native";
++import Tag from "lucide-react-native/icons/tag";
  import { GitHubIcon } from "@/components/icons/github-icon";
  import { FormTextInput } from "@/components/ui/form-field";
  import { isWeb } from "@/constants/platform";
@@ -214,20 +214,22 @@ index 03563dfbcaa801aab57ca3a6b63ccf2ba7ce860d..4bb3fb1e09953fce3f201927cdf98511
 +  },
  }));
 diff --git a/packages/app/src/add-project-flow/existing-tab.tsx b/packages/app/src/add-project-flow/existing-tab.tsx
-index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81e8621e21 100644
+index 6a9fa96986e122e7a97e7c71f1ee86c90eb2b7c3..57afa4ecb6af6ee09eefa227baf40fbef7d8768b 100644
 --- a/packages/app/src/add-project-flow/existing-tab.tsx
 +++ b/packages/app/src/add-project-flow/existing-tab.tsx
-@@ -1,7 +1,7 @@
+@@ -1,9 +1,10 @@
 -import { useMemo } from "react";
 +import { useCallback, useMemo } from "react";
  import { View } from "react-native";
  import { StyleSheet, withUnistyles } from "react-native-unistyles";
--import { Folder, FolderOpen, Search } from "lucide-react-native";
-+import { Folder, FolderOpen, Search, Tag } from "lucide-react-native";
+ import Folder from "lucide-react-native/icons/folder";
+ import FolderOpen from "lucide-react-native/icons/folder-open";
+ import Search from "lucide-react-native/icons/search";
++import Tag from "lucide-react-native/icons/tag";
  import { buildProjectPickerOptions } from "@/components/project-picker-options";
  import { Button } from "@/components/ui/button";
  import { FormTextInput } from "@/components/ui/form-field";
-@@ -11,23 +11,31 @@ import { shortenPath } from "@/utils/shorten-path";
+@@ -13,23 +14,31 @@ import { shortenPath } from "@/utils/shorten-path";
  import type { AddProjectActions } from "./use-add-project-actions";
  import type { AddProjectFlowState, AddProjectHost } from "./model";
  import { pathBaseName } from "./options";
@@ -261,7 +263,7 @@ index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81
    const canAddProject = host?.canAddProject === true;
    const search = useDirectorySearch({
      hostId: state.hostId,
-@@ -63,8 +71,15 @@ export function useExistingTab(input: {
+@@ -65,8 +74,15 @@ export function useExistingTab(input: {
      search.pending && state.existing.selectedId === null && paths[0]?.kind !== "path";
    const activeIndex = awaitingRows ? -1 : resolveActiveIndex(rows, state.existing.selectedId);
    const activePath = paths[activeIndex]?.path ?? null;
@@ -278,7 +280,7 @@ index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81
      const unavailable = canAddProject ? null : "Update the host to add projects";
      let notice: AddProjectTabView["notice"] = null;
      if (unavailable) notice = { kind: "empty", text: unavailable };
-@@ -76,35 +91,53 @@ export function useExistingTab(input: {
+@@ -78,35 +94,53 @@ export function useExistingTab(input: {
        activeIndex,
        notice,
        unavailable,
@@ -336,7 +338,7 @@ index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81
    return (
      <View style={styles.body}>
        <View style={styles.searchRow}>
-@@ -128,7 +161,7 @@ export function ExistingTab({
+@@ -130,7 +164,7 @@ export function ExistingTab({
            <Button
              variant="secondary"
              leftIcon={FolderOpen}
@@ -345,7 +347,7 @@ index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81
              disabled={!editable}
              testID="add-project-flow-browse"
            >
-@@ -144,6 +177,19 @@ export function ExistingTab({
+@@ -146,6 +180,19 @@ export function ExistingTab({
          disabled={disabled}
          testID={RESULTS_TEST_ID}
        />
@@ -366,10 +368,10 @@ index 80b324d8bc45a01a325ba31990b3cefba759c06c..4da7218a81dd8fed2007e01869c91e81
    );
  }
 diff --git a/packages/app/src/add-project-flow/index.tsx b/packages/app/src/add-project-flow/index.tsx
-index cb83b12722717a424e822bcabe9dd20fd241ffaf..106979c2df8fa19757d8765e32ae7b574ed490f9 100644
+index eb5d4158e8011f682a22651776355c8d33a7403e..ec49ed374c91716fb194617bed146b6185d5e976 100644
 --- a/packages/app/src/add-project-flow/index.tsx
 +++ b/packages/app/src/add-project-flow/index.tsx
-@@ -37,6 +37,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    selectAddProjectRow,
    selectAddProjectTab,
    setAddProjectLocation,
@@ -377,7 +379,7 @@ index cb83b12722717a424e822bcabe9dd20fd241ffaf..106979c2df8fa19757d8765e32ae7b57
    setAddProjectQuery,
    setNewFolderName,
    type AddProjectTab,
-@@ -174,6 +175,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -179,6 +180,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
      (name: string) => setState((current) => setNewFolderName(current, name)),
      [],
    );
@@ -388,7 +390,7 @@ index cb83b12722717a424e822bcabe9dd20fd241ffaf..106979c2df8fa19757d8765e32ae7b57
  
    // The key handler reads the latest view without re-registering the overlay on every keystroke.
    const viewRef = useRef(view);
-@@ -268,10 +273,12 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -273,10 +278,12 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
        <ExistingTab
          view={existing}
          query={state.existing.query}
@@ -401,7 +403,7 @@ index cb83b12722717a424e822bcabe9dd20fd241ffaf..106979c2df8fa19757d8765e32ae7b57
          onSelectRow={selectRow}
          onBrowse={actions.browse}
        />
-@@ -281,11 +288,13 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -286,11 +293,13 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
        <CloneTab
          view={clone}
          query={state.clone.query}
@@ -899,10 +901,10 @@ index 18dc5064f3fbe64452edc37772f26de9b01d03c3..30d88a283364ffe5d049969f98a0348c
          client,
          upsertProject,
 diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
-index efa5fe842c39c861e58686e5985a58178ed54774..0a1e910425653cc9d3fc026cc605025b9c3b46e2 100644
+index 914bdda139fc52e405a0371a679adfcf48f12c50..206998825ee8409307a2e5e7e6b7c9011e26868b 100644
 --- a/packages/client/src/daemon-client-core.ts
 +++ b/packages/client/src/daemon-client-core.ts
-@@ -3295,7 +3295,12 @@ export class DaemonClientCore {
+@@ -3617,7 +3617,12 @@ export class DaemonClientCore {
    }
  
    async cloneGithubProject(
@@ -916,7 +918,7 @@ index efa5fe842c39c861e58686e5985a58178ed54774..0a1e910425653cc9d3fc026cc605025b
      requestId?: string,
    ): Promise<ProjectGithubClonePayload> {
      const message = {
-@@ -3303,6 +3308,7 @@ export class DaemonClientCore {
+@@ -3625,6 +3630,7 @@ export class DaemonClientCore {
        repo: input.repo,
        targetDirectory: input.targetDirectory,
        ...(input.cloneProtocol ? { cloneProtocol: input.cloneProtocol } : {}),
@@ -925,10 +927,10 @@ index efa5fe842c39c861e58686e5985a58178ed54774..0a1e910425653cc9d3fc026cc605025b
      return this.sendNamespacedCorrelatedSessionRequest<"project.github.clone.response">({
        requestId,
 diff --git a/packages/client/src/daemon-client.test.ts b/packages/client/src/daemon-client.test.ts
-index 214cefb6f5e1a76c0b91282734c3cd0580cc7e1b..b0c68a4d029b04c2895ae148d39c4ff2c0f9cc85 100644
+index 74ed5c9c78d78c30e7a0989956acd857d8cba146..28555e97be6c408e49960fae5ee3c6ee619fa40e 100644
 --- a/packages/client/src/daemon-client.test.ts
 +++ b/packages/client/src/daemon-client.test.ts
-@@ -4961,6 +4961,58 @@ test("creates and registers a project directory through the dotted RPC", async (
+@@ -5391,6 +5391,58 @@ test("creates and registers a project directory through the dotted RPC", async (
    });
  });
  
@@ -1000,10 +1002,10 @@ index e316b0421d93de2258de0dccb806c0907143f31e..43a92520a0f6277db7fdd7f54251b7b3
    });
  
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index 248bf10e509d289bb28be657fef58ea2f82bbf2e..0e64e046a1a9c77861c8200679ade8074ab94b1c 100644
+index b7d3e1e2145d796b6b88dc244ebec2c5ec7a154d..70b62b8289059c3af5300e10087bbefd1b689f29 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -3030,6 +3030,8 @@ export const ProjectGithubCloneRequestSchema = z.object({
+@@ -3204,6 +3204,8 @@ export const ProjectGithubCloneRequestSchema = z.object({
    repo: z.string().trim().min(MIN_REPOSITORY_PATH_LENGTH),
    cloneProtocol: ProjectGithubCloneProtocolSchema.optional(),
    targetDirectory: z.string().trim().min(1),
@@ -1012,7 +1014,7 @@ index 248bf10e509d289bb28be657fef58ea2f82bbf2e..0e64e046a1a9c77861c8200679ade807
    requestId: z.string(),
  });
  
-@@ -4249,6 +4251,8 @@ export const ServerInfoStatusPayloadSchema = z
+@@ -4467,6 +4469,8 @@ export const ServerInfoStatusPayloadSchema = z
          relayProtectedSecurity: z.boolean().optional(),
          // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
          projectGithubClone: z.boolean().optional(),
@@ -1128,10 +1130,10 @@ index 0000000000000000000000000000000000000000..adbcaca362b1d6f1eaeffc04f546a93f
 +  return name;
 +}
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index 3a81902471bb0e626d36b4243e3d18cbe8c5f6ca..23e74a53fc062923977b8147b08175a422e0959c 100644
+index bddc2c617c15b9c24ea60321d0e9c27ae861991e..5ac75d86bcd9ed84257298dac6b639718552e4a1 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -328,6 +328,7 @@ import {
+@@ -358,6 +358,7 @@ import {
    createProjectDirectory,
    ProjectDirectoryRequestError,
  } from "./project-directory-service.js";
@@ -1139,7 +1141,7 @@ index 3a81902471bb0e626d36b4243e3d18cbe8c5f6ca..23e74a53fc062923977b8147b08175a4
  import { runGitCommand } from "../utils/run-git-command.js";
  import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
-@@ -8306,7 +8307,13 @@ export class Session {
+@@ -8538,7 +8539,13 @@ export class Session {
        });
        normalizedRepo = repo.displayName;
        const targetParent = resolve(expandTilde(request.targetDirectory.trim()));
@@ -1155,10 +1157,10 @@ index 3a81902471bb0e626d36b4243e3d18cbe8c5f6ca..23e74a53fc062923977b8147b08175a4
          throw new Error("Resolved checkout path must stay inside the target directory");
        }
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 1e9e46ad3f2824b20843132cc2fb19eca72e24f0..e459ec95c6ecbf73f9958b2eea56b949db016c07 100644
+index 069601dee11f1ffadd82cff1000a6755572f4b32..02458cec6ae9328104d17c8f27ecd461f05e251a 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2308,6 +2308,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2679,6 +2679,8 @@ export class VoiceAssistantWebSocketServer {
          hubRelationship: true,
          // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
          projectGithubClone: true,

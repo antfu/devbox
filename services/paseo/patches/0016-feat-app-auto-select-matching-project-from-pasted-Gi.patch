@@ -22,10 +22,10 @@ Fork-Change: F-23
  create mode 100644 packages/app/src/screens/new-workspace/project-url-detect.ts
 
 diff --git a/packages/app/src/composer/forge-auto-attach.test.tsx b/packages/app/src/composer/forge-auto-attach.test.tsx
-index 6027ca6d824b9ce2619080baafc2fab323aa68a5..f33fc39514e6594a4a1945d45a725fbf3b1a40ce 100644
+index 54ee049bbdbfd6ee958c2ee6db1f224d351f74df..9e572d5259517224f200477622aee7a677306c63 100644
 --- a/packages/app/src/composer/forge-auto-attach.test.tsx
 +++ b/packages/app/src/composer/forge-auto-attach.test.tsx
-@@ -133,12 +133,13 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
+@@ -134,13 +134,14 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
    const [text, setText] = useState(input.initialText ?? "");
    const [searchClient, setSearchClient] = useState(client);
    const [workingDirectory, setWorkingDirectory] = useState(input.initialCwd ?? cwd);
@@ -34,13 +34,14 @@ index 6027ca6d824b9ce2619080baafc2fab323aa68a5..f33fc39514e6594a4a1945d45a725fbf
      input.initialAttachments ?? [],
    );
    const autoAttach = useComposerForgeAutoAttach({
+     enabled: input.enabled ?? true,
      text,
 -    remoteUrl: input.remote ?? remoteUrl,
 +    remoteUrl: remote,
      attachments,
      client: searchClient,
      isConnected: true,
-@@ -154,6 +155,7 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
+@@ -156,6 +157,7 @@ function useHarness(client: ForgeSearchClient, input: HarnessInput = {}) {
      setText,
      setSearchClient,
      setWorkingDirectory,
@@ -48,7 +49,7 @@ index 6027ca6d824b9ce2619080baafc2fab323aa68a5..f33fc39514e6594a4a1945d45a725fbf
      attachments,
      setAttachments,
      isResolving: autoAttach.isResolving,
-@@ -722,4 +724,38 @@ describe("useComposerForgeAutoAttach", () => {
+@@ -745,4 +747,38 @@ describe("useComposerForgeAutoAttach", () => {
      expect(replacementClient.calls).toEqual([]);
      vi.useRealTimers();
    });
@@ -88,10 +89,10 @@ index 6027ca6d824b9ce2619080baafc2fab323aa68a5..f33fc39514e6594a4a1945d45a725fbf
 +  });
  });
 diff --git a/packages/app/src/composer/forge-auto-attach.ts b/packages/app/src/composer/forge-auto-attach.ts
-index 1d1ddd206d53da62ec9360667a297c41cf6c40e8..f794bfd66bcfaea8f05cc7075bdfead98d9335e6 100644
+index 71852cc4d763b865306b5de701e5fa1a0f99439b..e6b7699b8b2bb223aa850892600ce99b90474135 100644
 --- a/packages/app/src/composer/forge-auto-attach.ts
 +++ b/packages/app/src/composer/forge-auto-attach.ts
-@@ -50,7 +50,11 @@ export function useComposerForgeAutoAttach(
+@@ -53,7 +53,11 @@ export function useComposerForgeAutoAttach(
    const removedRefKeysRef = useRef(new Set<string>());
    const presentChangeRequestKeysRef = useRef(new Set<string>());
    const activeLookupsRef = useRef(new Set<ActiveForgeLookup>());
@@ -104,7 +105,7 @@ index 1d1ddd206d53da62ec9360667a297c41cf6c40e8..f794bfd66bcfaea8f05cc7075bdfead9
    const [resolvingRefCounts, setResolvingRefCounts] = useState<ReadonlyMap<string, number>>(
      () => new Map(),
    );
-@@ -236,7 +240,7 @@ function suppressRefsCarriedAcrossTargets({
+@@ -244,7 +248,7 @@ function suppressRefsCarriedAcrossTargets({
    removedRefKeys,
  }: {
    params: ComposerForgeAutoAttachInput;
@@ -113,7 +114,7 @@ index 1d1ddd206d53da62ec9360667a297c41cf6c40e8..f794bfd66bcfaea8f05cc7075bdfead9
    removedRefKeys: Set<string>;
  }): void {
    const previous = previousTargetRef.current;
-@@ -244,8 +248,19 @@ function suppressRefsCarriedAcrossTargets({
+@@ -252,8 +256,19 @@ function suppressRefsCarriedAcrossTargets({
      previous.cwd.trim().length > 0 &&
      params.cwd.trim().length > 0 &&
      (previous.serverId !== params.serverId || previous.cwd !== params.cwd);
@@ -132,13 +133,13 @@ index 1d1ddd206d53da62ec9360667a297c41cf6c40e8..f794bfd66bcfaea8f05cc7075bdfead9
 +    return;
 +  }
  
-   for (const ref of extractForgeRefs(params.text, params.remoteUrl)) {
+   for (const ref of linkedForgeRefs(params)) {
      removedRefKeys.add(forgeRefKey(ref));
 diff --git a/packages/app/src/screens/new-workspace-screen.tsx b/packages/app/src/screens/new-workspace-screen.tsx
-index ee600df6c59d1fa6c67b6494cd8fc7811722f31c..65d0a3983791410a170e72926cbf5d26b9c71532 100644
+index 15c3f3a6ea034989c3f056a4dbe9632410025c5f..3f5d289cc0adf224d2212c7b6e30e875531d1c9e 100644
 --- a/packages/app/src/screens/new-workspace-screen.tsx
 +++ b/packages/app/src/screens/new-workspace-screen.tsx
-@@ -122,6 +122,7 @@ import {
+@@ -121,6 +121,7 @@ import {
  } from "./new-workspace-initial-context";
  import { buildNewWorkspaceProjectIconTargets } from "./new-workspace/project-icon-targets";
  import { useNewWorkspaceProjectPicker } from "./new-workspace/project-picker";
@@ -146,7 +147,7 @@ index ee600df6c59d1fa6c67b6494cd8fc7811722f31c..65d0a3983791410a170e72926cbf5d26
  import {
    useExistingWorktrees,
    useProjectWorktrees,
-@@ -1259,6 +1260,15 @@ export function NewWorkspaceScreen({
+@@ -1257,6 +1258,15 @@ export function NewWorkspaceScreen({
      [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
    );
  

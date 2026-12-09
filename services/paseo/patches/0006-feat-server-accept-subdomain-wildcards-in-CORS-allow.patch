@@ -102,10 +102,10 @@ index 0000000000000000000000000000000000000000..8f93da8403665acf7c56d690d30503cf
 +  return false;
 +}
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index c5a01c8ff39366bf8abd9ba357d7c66a33fd0b8b..8e7a018ff52ce1c30908eb7ee87f2401f6287913 100644
+index 778e7647450ae651d9d14b4f6dad01510ca1fadf..2b9da4fa953139d3aac415c6ffbf5f340b508681 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -68,6 +68,7 @@ import {
+@@ -95,6 +95,7 @@ import {
  } from "@getpaseo/protocol/validation/unknown-variants";
  import type { HostnamesConfig } from "./hostnames.js";
  import { isHostnameAllowed } from "./hostnames.js";
@@ -113,7 +113,7 @@ index c5a01c8ff39366bf8abd9ba357d7c66a33fd0b8b..8e7a018ff52ce1c30908eb7ee87f2401
  import {
    Session,
    type SessionLifecycleIntent,
-@@ -3636,11 +3637,7 @@ export function isDaemonOriginAllowed(
+@@ -4219,11 +4220,7 @@ export function isDaemonOriginAllowed(
    requestHost: string | null,
    allowedOrigins: Set<string>,
  ): boolean {

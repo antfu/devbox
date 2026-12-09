@@ -25,7 +25,7 @@ left to type.
 Fork-Change: F-20
 ---
  packages/app/src/app/_layout.tsx              |   2 +
- .../add-host/internal/add-host-modal.tsx      |  17 +-
+ .../add-host/internal/add-host-modal.tsx      |  27 ++-
  .../hosts/host-registry-sync-model.test.ts    | 123 ++++++++++++++
  .../app/src/hosts/host-registry-sync-model.ts |  84 ++++++++++
  packages/app/src/hosts/host-registry-sync.ts  | 156 ++++++++++++++++++
@@ -37,7 +37,7 @@ Fork-Change: F-20
  .../authorization/operation-permissions.ts    |   4 +
  packages/server/src/server/session.ts         |   5 +
  .../server/src/server/websocket-server.ts     |   2 +
- 13 files changed, 694 insertions(+), 1 deletion(-)
+ 13 files changed, 704 insertions(+), 1 deletion(-)
  create mode 100644 packages/app/src/hosts/host-registry-sync-model.test.ts
  create mode 100644 packages/app/src/hosts/host-registry-sync-model.ts
  create mode 100644 packages/app/src/hosts/host-registry-sync.ts
@@ -46,10 +46,10 @@ Fork-Change: F-20
  create mode 100644 packages/server/src/server/app-host-registry.ts
 
 diff --git a/packages/app/src/app/_layout.tsx b/packages/app/src/app/_layout.tsx
-index d8b72f087befcb0449a78afe5f4eb19ab1b31348..277e0caed1156113df9e152d9b659c508a14ef96 100644
+index 1cdd5627d50ad8051cf5891089f3869a16cde4b8..3b8df8decf58705e3f3728f3f880c0c1fe528df8 100644
 --- a/packages/app/src/app/_layout.tsx
 +++ b/packages/app/src/app/_layout.tsx
-@@ -149,6 +149,7 @@ import {
+@@ -153,6 +153,7 @@ import {
  import { PluginCatalogSync } from "@/plugins";
  import { NotificationOpenRouter } from "@/notification-open/react";
  import { ensureOsNotificationPermission } from "@/utils/os-notifications";
@@ -57,7 +57,7 @@ index d8b72f087befcb0449a78afe5f4eb19ab1b31348..277e0caed1156113df9e152d9b659c50
  
  polyfillCrypto();
  
-@@ -693,6 +694,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
+@@ -687,6 +688,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
          <DesktopWindowControlsSync />
          <OfferLinkListener />
          <HostSessionManager />
@@ -66,45 +66,57 @@ index d8b72f087befcb0449a78afe5f4eb19ab1b31348..277e0caed1156113df9e152d9b659c50
          {children}
        </VoiceProvider>
 diff --git a/packages/app/src/hosts/add-host/internal/add-host-modal.tsx b/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
-index d5a83aa7319ac937ec0d1dacf8e7f67473bab34e..0da407fc81f4bb681cb049a14f345fda7391c228 100644
+index bd6f7c14a84b3d2274628408d0aead7448b7b437..577df832a05e70f7180955faa96a21969056a707 100644
 --- a/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
 +++ b/packages/app/src/hosts/add-host/internal/add-host-modal.tsx
-@@ -1,5 +1,5 @@
- import { PressHighlight } from "@/components/ui/press-highlight";
--import { useCallback, useMemo, useReducer, useRef, useState } from "react";
-+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
- import { useTranslation } from "react-i18next";
- import { Alert, Text, View } from "react-native";
- import { StyleSheet, withUnistyles } from "react-native-unistyles";
-@@ -17,6 +17,7 @@ import {
- import { Button } from "@/components/ui/button";
- import { PairingTargetTracker } from "@/components/pair-link-credentials";
- import { buildDirectConnectionUri } from "@/components/direct-connection-host";
+@@ -55,6 +55,7 @@ import {
+   type TextSelection,
+ } from "./direct-connection";
+ 
 +import { useServingDaemon } from "@/hosts/serving-daemon";
  import {
    AddHostIdentityFields,
    applyHostIdentityDraft,
-@@ -216,6 +217,20 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
-   const [inputResetKey, bumpInputResetKey] = useReducer((key: number) => key + 1, 0);
-   const advancedTarget = useRef(new PairingTargetTracker("", true));
+@@ -163,6 +164,30 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+ 
+   const [input, setInput] = useState<DirectConnectionInput>(openDirectConnection);
    const [identity, setIdentity] = useState(emptyHostIdentityDraft);
 +  const servingDaemon = useServingDaemon();
 +  const didPrefill = useRef(false);
++  const [formResetKey, setFormResetKey] = useState(0);
 +
 +  // A browser that has not saved the daemon serving this page starts from its address, so only
 +  // the password is left to type; connecting to it then brings the synced host list.
 +  useEffect(() => {
 +    if (!servingDaemon || didPrefill.current) return;
 +    didPrefill.current = true;
-+    if (host || daemons.some((daemon) => daemon.serverId === servingDaemon.serverId)) return;
-+    setHost(servingDaemon.host);
-+    setPort(servingDaemon.port);
-+    setUseTls(servingDaemon.useTls);
-+    bumpInputResetKey();
-+  }, [daemons, host, servingDaemon]);
++    if (
++      input.mode !== "form" ||
++      input.host ||
++      daemons.some((daemon) => daemon.serverId === servingDaemon.serverId)
++    ) {
++      return;
++    }
++    setInput({
++      ...input,
++      host: servingDaemon.host,
++      port: servingDaemon.port,
++      useTls: servingDaemon.useTls,
++    });
++    setFormResetKey((key) => key + 1);
++  }, [daemons, input, servingDaemon]);
+   const [isSaving, setIsSaving] = useState(false);
+   const [errorMessage, setErrorMessage] = useState("");
+   const [refusalPresentation, setRefusalPresentation] = useState<HostRefusalPresentation | null>(
+@@ -423,7 +448,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved }: AddHostMod
+       />
  
-   const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
-   const hostFieldStyle = useMemo(() => [styles.field, styles.hostField], []);
+       {input.mode === "form" ? (
+-        <View key="form" style={styles.modeBody} onLayout={handleFormBodyLayout}>
++        <View key={`form-${formResetKey}`} style={styles.modeBody} onLayout={handleFormBodyLayout}>
+           <DirectFormFields
+             input={input}
+             isSaving={isSaving}
 diff --git a/packages/app/src/hosts/host-registry-sync-model.test.ts b/packages/app/src/hosts/host-registry-sync-model.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..975cc02dab7598a7315bbf9234bc1e168c272bf4
@@ -549,10 +561,10 @@ index 0000000000000000000000000000000000000000..ca61e3081d8358df6454ebe539aa4380
 +  return daemon;
 +}
 diff --git a/packages/client/src/daemon-client-core.ts b/packages/client/src/daemon-client-core.ts
-index 1c1fffc87a6a689ec5f0a7feca5bdf1a033b5395..34f8b880948b41a1027a6c2a8f8c80f64479b510 100644
+index 165c8c274ca82e4cfcbfe7e1a1fbbd41f2ddc2d3..cec7af54f360307ea2c85cebde9390e26b5a5381 100644
 --- a/packages/client/src/daemon-client-core.ts
 +++ b/packages/client/src/daemon-client-core.ts
-@@ -125,6 +125,8 @@ import type {
+@@ -140,6 +140,8 @@ import type {
    DaemonGetStatusResponse,
    DaemonTailscaleSetResponse,
    DaemonGetHostStatsResponse,
@@ -560,8 +572,8 @@ index 1c1fffc87a6a689ec5f0a7feca5bdf1a033b5395..34f8b880948b41a1027a6c2a8f8c80f6
 +  DaemonAppHostRegistrySetResponse,
    DaemonGetPairingOfferResponse,
    DaemonConfigReloadResponse,
-   DiagnosticsResponse,
-@@ -6299,6 +6301,35 @@ export class DaemonClientCore {
+   DaemonAuthPasswordSetResponse,
+@@ -6877,6 +6879,35 @@ export class DaemonClientCore {
      });
    }
  
@@ -598,10 +610,10 @@ index 1c1fffc87a6a689ec5f0a7feca5bdf1a033b5395..34f8b880948b41a1027a6c2a8f8c80f6
      this.requireDaemonConfigReloadSupport();
      return this.sendNamespacedCorrelatedSessionRequest({
 diff --git a/packages/protocol/src/messages.ts b/packages/protocol/src/messages.ts
-index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a930183fd6f828 100644
+index 46d9eb62e1d95eefe7535f23cc5b16d8a3cf86d3..becdf0dedffe2c33cf862470e9d1f980e0bdfde6 100644
 --- a/packages/protocol/src/messages.ts
 +++ b/packages/protocol/src/messages.ts
-@@ -1627,6 +1627,21 @@ export const DaemonGetHostStatsRequestSchema = z.object({
+@@ -1701,6 +1701,21 @@ export const DaemonGetHostStatsRequestSchema = z.object({
    requestId: z.string(),
  });
  
@@ -623,7 +635,7 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
  export const DaemonGetPairingOfferRequestSchema = z.object({
    type: z.literal("daemon.get_pairing_offer.request"),
    requestId: z.string(),
-@@ -3723,6 +3738,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+@@ -3915,6 +3930,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetStatusRequestSchema,
    DaemonTailscaleSetRequestSchema,
    DaemonGetHostStatsRequestSchema,
@@ -631,8 +643,8 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
 +  DaemonAppHostRegistrySetRequestSchema,
    DaemonGetPairingOfferRequestSchema,
    DaemonConfigReloadRequestSchema,
-   HubManagementDaemonConnectRequestSchema,
-@@ -4356,6 +4373,8 @@ export const ServerInfoStatusPayloadSchema = z
+   DaemonAuthPasswordSetRequestSchema,
+@@ -4581,6 +4598,8 @@ export const ServerInfoStatusPayloadSchema = z
          worktreeDefaultSetup: z.boolean().optional(),
          // COMPAT(hostStats): added in v0.15.4, remove gate after 2027-05-12.
          hostStats: z.boolean().optional(),
@@ -641,7 +653,7 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
        })
        .optional(),
    })
-@@ -5753,6 +5772,31 @@ export const DaemonGetHostStatsResponseSchema = z.object({
+@@ -6062,6 +6081,31 @@ export const DaemonGetHostStatsResponseSchema = z.object({
      .passthrough(),
  });
  
@@ -673,7 +685,7 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
  export const DaemonGetStatusResponseSchema = z.object({
    type: z.literal("daemon.get_status.response"),
    payload: z
-@@ -8042,6 +8086,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+@@ -8416,6 +8460,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
    DaemonGetStatusResponseSchema,
    DaemonTailscaleSetResponseSchema,
    DaemonGetHostStatsResponseSchema,
@@ -681,8 +693,8 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
 +  DaemonAppHostRegistrySetResponseSchema,
    DaemonGetPairingOfferResponseSchema,
    DaemonConfigReloadResponseSchema,
-   HubManagementDaemonConnectResponseSchema,
-@@ -8316,6 +8362,12 @@ export type ListProviderFeaturesResponseMessage = z.infer<
+   DaemonAuthPasswordSetResponseSchema,
+@@ -8700,6 +8746,12 @@ export type ListProviderFeaturesResponseMessage = z.infer<
  export type ListAvailableProvidersResponse = z.infer<typeof ListAvailableProvidersResponseSchema>;
  export type DaemonGetStatusResponse = z.infer<typeof DaemonGetStatusResponseSchema>;
  export type DaemonGetHostStatsResponse = z.infer<typeof DaemonGetHostStatsResponseSchema>;
@@ -694,7 +706,7 @@ index bcffdab468f327ef0e6257adbb4fc9ce1dc1a4a1..34cbfa149ed5dfe31d19f610e0a93018
 +>;
  export type DaemonGetPairingOfferResponse = z.infer<typeof DaemonGetPairingOfferResponseSchema>;
  export type DaemonConfigReloadResponse = z.infer<typeof DaemonConfigReloadResponseSchema>;
- export type DiagnosticsResponse = z.infer<typeof DiagnosticsResponseSchema>;
+ export type DaemonAuthPasswordSetRequest = z.infer<typeof DaemonAuthPasswordSetRequestSchema>;
 diff --git a/packages/server/src/server/app-host-registry.test.ts b/packages/server/src/server/app-host-registry.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..09daf03285c392cd46752999c3ff79fdb31aa895
@@ -871,10 +883,10 @@ index 0000000000000000000000000000000000000000..483f15ee1fbbeb8448278ee1312cb217
 +  };
 +}
 diff --git a/packages/server/src/server/authorization/operation-permissions.ts b/packages/server/src/server/authorization/operation-permissions.ts
-index 194f7e11008415ca53115ba113d06614db4ed2ec..02f7dcc26d42a732be72665b298a72966ec8f749 100644
+index 9ecb7826909beb950c93adef4ff87ee2cf379736..02b6d8b1874ffcc3c2937356168251113d982d50 100644
 --- a/packages/server/src/server/authorization/operation-permissions.ts
 +++ b/packages/server/src/server/authorization/operation-permissions.ts
-@@ -88,6 +88,8 @@ const INBOUND_PERMISSION = {
+@@ -98,6 +98,8 @@ const INBOUND_PERMISSION = {
    "daemon.get_status.request": "daemon.read",
    "daemon.tailscale.set.request": "daemon.manage",
    "daemon.get_host_stats.request": "daemon.read",
@@ -883,7 +895,7 @@ index 194f7e11008415ca53115ba113d06614db4ed2ec..02f7dcc26d42a732be72665b298a7296
    "daemon.update.request": "daemon.manage",
    delete_agent_request: "workspace.write",
    "diagnostics.request": "daemon.read",
-@@ -350,6 +352,8 @@ const OUTBOUND_PERMISSION = {
+@@ -371,6 +373,8 @@ const OUTBOUND_PERMISSION = {
    "daemon.get_status.response": "daemon.read",
    "daemon.tailscale.set.response": "daemon.manage",
    "daemon.get_host_stats.response": "daemon.read",
@@ -893,10 +905,10 @@ index 194f7e11008415ca53115ba113d06614db4ed2ec..02f7dcc26d42a732be72665b298a7296
    "daemon.update.response": "daemon.manage",
    "diagnostics.response": "daemon.read",
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index febae7ecc44480e42f2d705628b965609319fbda..d4a2ebffcc4cad2230c992d726c5ed95cb3a66d5 100644
+index 2036924706f1ffa94298eb0dc66ea5a8190fd22d..06efeb61571198d4428a934b1f2a378439a0cf78 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -333,6 +333,7 @@ import { runGitCommand } from "../utils/run-git-command.js";
+@@ -363,6 +363,7 @@ import { runGitCommand } from "../utils/run-git-command.js";
  import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
  import { resolveWorktreeSourceCwd } from "./workspace-source.js";
  import { readHostStats } from "./host-stats.js";
@@ -904,7 +916,7 @@ index febae7ecc44480e42f2d705628b965609319fbda..d4a2ebffcc4cad2230c992d726c5ed95
  
  type ProviderSubagentManagerEvent = Extract<
    AgentManagerEvent,
-@@ -3783,6 +3784,10 @@ export class Session {
+@@ -3944,6 +3945,10 @@ export class Session {
        case "register_push_token":
          this.handleRegisterPushToken(msg.token, msg.preferences);
          return;
@@ -916,10 +928,10 @@ index febae7ecc44480e42f2d705628b965609319fbda..d4a2ebffcc4cad2230c992d726c5ed95
          this.pushNotifications.revoke(msg.token);
          if (this.currentClientMetadata().pushToken?.trim() === msg.token.trim()) {
 diff --git a/packages/server/src/server/websocket-server.ts b/packages/server/src/server/websocket-server.ts
-index 447332e262c361a1eac9a57309438ca85e3d9a24..0196c3662159e25826a2320fa3abb87efa5d289e 100644
+index 0d8a885169e035932e7ac2588a96e43a5938b1c0..c96cc2c251765ebb97f5f4a5220e22e4be8b907c 100644
 --- a/packages/server/src/server/websocket-server.ts
 +++ b/packages/server/src/server/websocket-server.ts
-@@ -2377,6 +2377,8 @@ export class VoiceAssistantWebSocketServer {
+@@ -2754,6 +2754,8 @@ export class VoiceAssistantWebSocketServer {
          worktreeDefaultSetup: true,
          // COMPAT(hostStats): added in v0.15.4, remove gate after 2027-05-12.
          hostStats: true,
