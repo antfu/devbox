@@ -4,7 +4,7 @@ This file lists every change our paseo patch series carries on top of upstream, 
 it are in [AGENTS.md](../../AGENTS.md#the-paseo-patches).
 
 - Upstream: [getpaseo/paseo](https://github.com/getpaseo/paseo), checked out at `vendor/paseo`
-- Base: `v0.18.2`
+- Base: `v0.20.2`
 - Series: [patches/](patches), one `git format-patch` file per change, applied in file name order
 
 ## Changes
@@ -617,6 +617,25 @@ patches refer to them in their `Fork-Change` trailer.
 
 One line per rebase onto a new upstream base, newest first.
 
+- 2026-12-09: moved to `v0.20.2`; all 18 patches carried, none upstreamed
+  ([#8529](https://github.com/getpaseo/paseo/pull/8529) is still open). Conflicts and adaptations: F-2
+  (pressed fill token in the removed ghost row), F-5 (`worktree-setup-callout-source.tsx` edited upstream
+  before deletion), F-6/F-10/F-11/F-16 (switched to single-icon `lucide-react-native/icons/*` imports per
+  [#12155](https://github.com/getpaseo/paseo/pull/12155)), F-3/F-4 and F-10/F-14 (upstream replaced
+  `SettingsTextAreaCard` with `SettingsCard` + `FormTextInput`, updated `daemon-config-store.ts` plugin
+  merging, and moved `SETTINGS_SECTION_SLUGS` to `INTERNAL_SETTINGS_SECTION_SLUGS` in `host-routes.ts`),
+  F-11/F-13 (`host-picker.tsx` combobox accessibility, `HostStatusIcon` in `new-workspace/form/index.tsx`,
+  dropped unused `HostStatusDotSlot`), F-16 (`messageInputNode` in `composer/index.tsx`), F-18
+  (`pair-link-modal.tsx` `<Field>` wrapper and refusal alert), F-19/F-20 (`add-host-modal.tsx` refactored to
+  `DirectConnectionInput` and `FormTextInput`; replaced removed `AdaptiveTextInput` in
+  `add-host-identity-fields.tsx` and adapted serving-daemon prefill to `DirectConnectionInput`), F-21
+  (`agentManager.getTimeline` is now async in `agent-pull-requests/index.ts`, plus `bootstrap.ts` context),
+  F-23 (`forge-auto-attach.ts`), F-25 (`session.ts`, `worktree-core.ts`, `run-git-command.ts`,
+  `worktree.ts`), plus protocol/client context refreshes in F-17/F-20/F-21. `node:22-bookworm-slim` digest
+  in `services/toolchain/Dockerfile` is unchanged and matches upstream `v0.20.2`. Checked: upstream format,
+  lint, typecheck (protocol, client, server, app, builtin-plugins, cli), `@getpaseo/server` build, all 36
+  touched unit test files (739 tests) on the whole series, and `paseo prepare`. Not checked: `pnpm build`
+  and an upstream client, since this session has no Docker.
 - 2026-12-02: moved to `v0.18.2`; 15 of 16 patches carried. F-9 is upstreamed
   ([#10702](https://github.com/getpaseo/paseo/pull/10702)) and dropped; F-18, F-19 and F-20 now use
   upstream's `HostAppearance.icon`, `IconRow` and `setHostIcon` (F-18 still adopts legacy top-level `icon`

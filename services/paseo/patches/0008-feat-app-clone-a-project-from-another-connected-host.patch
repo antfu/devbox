@@ -21,13 +21,13 @@ few steps.
 
 Fork-Change: F-11
 ---
- packages/app/src/add-project-flow/index.tsx   | 184 ++++++++++-----
+ packages/app/src/add-project-flow/index.tsx   | 183 +++++++++++----
  .../app/src/add-project-flow/model.test.ts    |  12 +
  packages/app/src/add-project-flow/model.ts    |  35 ++-
- .../other-host-projects.test.ts               | 103 +++++++++
+ .../other-host-projects.test.ts               | 103 ++++++++
  .../add-project-flow/other-host-projects.ts   | 138 +++++++++++
- .../src/add-project-flow/other-host-tab.tsx   | 218 ++++++++++++++++++
- .../app/src/components/hosts/host-picker.tsx  |  62 ++++-
+ .../src/add-project-flow/other-host-tab.tsx   | 220 ++++++++++++++++++
+ .../app/src/components/hosts/host-picker.tsx  |  61 ++++-
  packages/app/src/i18n/resources/ar.ts         |   1 +
  packages/app/src/i18n/resources/en.ts         |   4 +
  packages/app/src/i18n/resources/es.ts         |   1 +
@@ -39,25 +39,24 @@ Fork-Change: F-11
  packages/app/src/i18n/resources/zh-CN.ts      |   1 +
  .../src/screens/new-workspace/form/index.tsx  |  31 ++-
  .../app/src/stores/add-project-flow-store.ts  |  13 +-
- 18 files changed, 745 insertions(+), 63 deletions(-)
+ 18 files changed, 746 insertions(+), 62 deletions(-)
  create mode 100644 packages/app/src/add-project-flow/other-host-projects.test.ts
  create mode 100644 packages/app/src/add-project-flow/other-host-projects.ts
  create mode 100644 packages/app/src/add-project-flow/other-host-tab.tsx
 
 diff --git a/packages/app/src/add-project-flow/index.tsx b/packages/app/src/add-project-flow/index.tsx
-index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599b2a96436 100644
+index ec49ed374c91716fb194617bed146b6185d5e976..4d9a8776df3f23a5a8e57f70ccf0687078141f38 100644
 --- a/packages/app/src/add-project-flow/index.tsx
 +++ b/packages/app/src/add-project-flow/index.tsx
-@@ -1,7 +1,7 @@
- import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
- import { Text, View } from "react-native";
- import { StyleSheet } from "react-native-unistyles";
--import { Folder, FolderPlus, Plus } from "lucide-react-native";
-+import { Folder, FolderPlus, Plus, Server } from "lucide-react-native";
+@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
+ import Folder from "lucide-react-native/icons/folder";
+ import FolderPlus from "lucide-react-native/icons/folder-plus";
+ import Plus from "lucide-react-native/icons/plus";
++import Server from "lucide-react-native/icons/server";
  import { AdaptiveModalSheet, type SheetKeyboard } from "@/components/adaptive-modal-sheet";
- import { HostStatusDot } from "@/components/host-status-dot";
  import { HostPicker } from "@/components/hosts/host-picker";
-@@ -44,6 +44,8 @@ import {
+ import { GitHubIcon } from "@/components/icons/github-icon";
+@@ -49,6 +50,8 @@ import {
  } from "./model";
  import { NewFolderTab, useNewFolderTab } from "./new-folder-tab";
  import { defaultProjectLocation } from "./options";
@@ -66,7 +65,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
  import type { AddProjectTabView } from "./tab-view";
  import { useAddProjectActions } from "./use-add-project-actions";
  import { useAddProjectHosts } from "./use-add-project-hosts";
-@@ -78,6 +80,12 @@ const TABS: {
+@@ -83,6 +86,12 @@ const TABS: {
      key: "3",
      icon: ({ color, size }) => <FolderPlus color={color} size={size} />,
    },
@@ -79,7 +78,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
  ];
  
  /** `lockedTo` is the tab a running submission belongs to; the others are disabled until it ends. */
-@@ -85,9 +93,10 @@ function buildTabOptions(
+@@ -90,9 +99,10 @@ function buildTabOptions(
    isMac: boolean,
    withIcons: boolean,
    lockedTo: AddProjectTab | null,
@@ -91,7 +90,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
      (tab): SegmentedControlOption<AddProjectTab> => ({
        value: tab.value,
        label: tab.label,
-@@ -117,6 +126,9 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -122,6 +132,9 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
      openAddProjectFlow({
        hosts: availableHosts,
        ...(request.preferredHostId ? { preferredHostId: request.preferredHostId } : {}),
@@ -101,7 +100,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
      }),
    );
    useEffect(() => {
-@@ -144,6 +156,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -149,6 +162,10 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
      useExistingTab({ state, host, recommendedPaths, actions }),
    );
    const clone = blockSubmitWhen(offline, useCloneTab({ state, host, defaultLocation, actions }));
@@ -112,7 +111,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
    const newFolder = blockSubmitWhen(
      offline,
      useNewFolderTab({ state, host, defaultLocation, actions }),
-@@ -151,6 +167,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -156,6 +173,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
    const views: Record<AddProjectTab, AddProjectTabView> = {
      existing,
      clone,
@@ -120,7 +119,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
      "new-folder": newFolder,
    };
    const view = views[state.tab];
-@@ -180,11 +197,16 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -185,11 +203,16 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
      [],
    );
  
@@ -137,7 +136,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
    /** Picks the row at `index` of the current tab's list, remembered by its id. */
    const selectRow = useCallback((index: number) => {
      const row = viewRef.current.rows[index];
-@@ -200,6 +222,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -205,6 +228,7 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
          if (!command) return false;
          const current = viewRef.current;
          if (command.kind === "tab") {
@@ -145,7 +144,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
            selectTab(command.tab);
            return true;
          }
-@@ -220,8 +243,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -225,8 +249,8 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
  
    const lockedTab = submitting ? state.tab : null;
    const tabOptions = useMemo(
@@ -156,7 +155,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
    );
    const selectableHosts = useMemo(() => selectableAddProjectHosts(state), [state]);
    const header = useMemo(
-@@ -265,54 +288,28 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -270,54 +294,28 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
      </>
    ) : null;
  
@@ -233,7 +232,7 @@ index 106979c2df8fa19757d8765e32ae7b574ed490f9..bc2aac5736f603c63cfda2901a510599
  
    return (
      <AdaptiveModalSheet
-@@ -345,6 +342,89 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
+@@ -350,6 +348,89 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
    );
  }
  
@@ -719,14 +718,16 @@ index 0000000000000000000000000000000000000000..eb0dd92ef1cba2cba287ba304013cf7d
 +}
 diff --git a/packages/app/src/add-project-flow/other-host-tab.tsx b/packages/app/src/add-project-flow/other-host-tab.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..a7693ed3f4c003df2d2b44f4e6da0226fb6c1039
+index 0000000000000000000000000000000000000000..fbdc0f766749a782b779e57f2f5037934c2ef4e6
 --- /dev/null
 +++ b/packages/app/src/add-project-flow/other-host-tab.tsx
-@@ -0,0 +1,218 @@
+@@ -0,0 +1,220 @@
 +import { useMemo } from "react";
 +import { Text, View } from "react-native";
 +import { StyleSheet, withUnistyles } from "react-native-unistyles";
-+import { Search, Server, Tag } from "lucide-react-native";
++import Search from "lucide-react-native/icons/search";
++import Server from "lucide-react-native/icons/server";
++import Tag from "lucide-react-native/icons/tag";
 +import { FormTextInput } from "@/components/ui/form-field";
 +import { isWeb } from "@/constants/platform";
 +import type { Theme } from "@/styles/theme";
@@ -942,19 +943,19 @@ index 0000000000000000000000000000000000000000..a7693ed3f4c003df2d2b44f4e6da0226
 +  },
 +}));
 diff --git a/packages/app/src/components/hosts/host-picker.tsx b/packages/app/src/components/hosts/host-picker.tsx
-index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976999ea4aa 100644
+index a61f1e844a70267abff7bed8d78faabaf46fbd6a..ba7d4d52ce9d2243eacdb0883a069c949cd4432d 100644
 --- a/packages/app/src/components/hosts/host-picker.tsx
 +++ b/packages/app/src/components/hosts/host-picker.tsx
-@@ -11,6 +11,7 @@ import { Text, View } from "react-native";
- import { Check, Plus, Server } from "lucide-react-native";
+@@ -14,6 +14,7 @@ import Server from "lucide-react-native/icons/server";
+ import Settings from "lucide-react-native/icons/settings";
  import { StyleSheet, withUnistyles } from "react-native-unistyles";
  import { HostStatusDot } from "@/components/host-status-dot";
 +import { Button } from "@/components/ui/button";
- import { Combobox, type ComboboxProps } from "@/components/ui/combobox";
- import { PressHighlight } from "@/components/ui/press-highlight";
- import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
-@@ -62,10 +63,17 @@ export function HostStatusDotSlot({ serverId }: { serverId: string }): ReactElem
-   );
+ import {
+   Combobox,
+   ComboboxTrailingAction,
+@@ -73,10 +74,16 @@ export interface HostPickerHost {
+   label: string;
  }
  
 +/** A per-host note and action a picker's caller adds to that host's row. */
@@ -962,7 +963,6 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
 +  description?: string;
 +  action?: { label: string; onPress: () => void; testID?: string };
 +}
-+
  export interface HostPickerOptionProps {
    serverId: string;
    label: string;
@@ -971,7 +971,7 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
    selected?: boolean;
    active: boolean;
    onPress: () => void;
-@@ -76,6 +84,7 @@ export function HostPickerOption({
+@@ -87,6 +94,7 @@ export function HostPickerOption({
    serverId,
    label,
    appearance,
@@ -979,10 +979,10 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
    selected,
    active,
    onPress,
-@@ -90,10 +99,14 @@ export function HostPickerOption({
-   const handlePointerEnter = useCallback(() => setHovered(true), []);
+@@ -102,10 +110,14 @@ export function HostPickerOption({
    const handlePointerLeave = useCallback(() => setHovered(false), []);
    const isOffline = status === "offline" || status === "error";
+   const rowAccessibility = useComboboxOptionRowAccessibilityProps(selected);
 +  const extraAction = extras?.action;
 +  const handleExtraActionPress = useCallback(() => {
 +    extraAction?.onPress();
@@ -995,7 +995,7 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
        onPointerEnter={handlePointerEnter}
        onPointerLeave={handlePointerLeave}
      >
-@@ -101,7 +114,11 @@ export function HostPickerOption({
+@@ -114,7 +126,11 @@ export function HostPickerOption({
          testID={testID}
          onPress={onPress}
          highlightStyle={styles.rowHighlighted}
@@ -1005,10 +1005,10 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
 +          extraAction && styles.hostRowFlex,
 +          (hovered || active) && styles.rowHighlighted,
 +        ]}
-         accessibilityRole="button"
+         accessibilityRole={rowAccessibility ? undefined : "button"}
          accessibilityLabel={label}
        >
-@@ -120,13 +137,31 @@ export function HostPickerOption({
+@@ -133,13 +149,31 @@ export function HostPickerOption({
                {label}
              </Text>
            </View>
@@ -1041,7 +1041,7 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
      </View>
    );
  }
-@@ -245,6 +280,7 @@ export interface HostPickerProps {
+@@ -294,6 +328,7 @@ export interface HostPickerProps {
    desktopMinWidth?: number;
    addHostTestID?: string;
    hostOptionTestID?: (serverId: string) => string;
@@ -1049,7 +1049,7 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
    children: ReactNode;
  }
  
-@@ -267,6 +303,7 @@ export function HostPicker({
+@@ -317,6 +352,7 @@ export function HostPicker({
    desktopMinWidth = DEFAULT_DESKTOP_MIN_WIDTH,
    addHostTestID,
    hostOptionTestID,
@@ -1057,7 +1057,7 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
    children,
  }: HostPickerProps): ReactElement {
    const { t } = useTranslation();
-@@ -376,6 +413,7 @@ export function HostPicker({
+@@ -437,6 +473,7 @@ export function HostPicker({
            serverId={option.id}
            label={option.label}
            appearance={appearance}
@@ -1065,15 +1065,15 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
            selected={selected}
            active={active}
            onPress={onPress}
-@@ -387,6 +425,7 @@ export function HostPicker({
+@@ -448,6 +485,7 @@ export function HostPicker({
        addHostTestID,
        appearanceByServerId,
        firstActionOptionId,
 +      hostOptionExtras,
        hostOptionTestID,
+       manageHostsAction,
        orderedHosts.length,
-     ],
-@@ -424,6 +463,23 @@ const styles = StyleSheet.create((theme) => ({
+@@ -480,6 +518,23 @@ const styles = StyleSheet.create((theme) => ({
    rowEnvelope: {
      position: "relative",
    },
@@ -1098,10 +1098,10 @@ index 019efc42a724d9f42fcdd8d2903b2b940abc56a2..9dfd0634ac6b390c10f38bc9fbd5c976
    // centered 16px column aligned to the first line's 18px line-height.
    leadingRailSlot: {
 diff --git a/packages/app/src/i18n/resources/ar.ts b/packages/app/src/i18n/resources/ar.ts
-index 82f29b486c2f468fac78a902e299e0dbc84a4bd9..c79683976e1d1fadaece710daa2d30ac46171f80 100644
+index 32e243c853cf297f3d60411f7244d54f02b24701..3d168a8399e7e03037af165ee5cbe26ad3dafcfc 100644
 --- a/packages/app/src/i18n/resources/ar.ts
 +++ b/packages/app/src/i18n/resources/ar.ts
-@@ -1453,6 +1453,7 @@ export const ar: TranslationResources = {
+@@ -1525,6 +1525,7 @@ export const ar: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1110,10 +1110,10 @@ index 82f29b486c2f468fac78a902e299e0dbc84a4bd9..c79683976e1d1fadaece710daa2d30ac
      create: "يخلق",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/en.ts b/packages/app/src/i18n/resources/en.ts
-index 3fe769ea119210e84d375250612b1e729e4ffe0f..34129e97e10b8757444b6fe600ebfe68072bb048 100644
+index 93915247c9f436450d38f614a653961ca4476981..48f71048638d4781b08eb3d596e3796aecd543fa 100644
 --- a/packages/app/src/i18n/resources/en.ts
 +++ b/packages/app/src/i18n/resources/en.ts
-@@ -1480,6 +1480,10 @@ export const en = {
+@@ -1552,6 +1552,10 @@ export const en = {
    },
    newWorkspace: {
      title: "New workspace",
@@ -1125,10 +1125,10 @@ index 3fe769ea119210e84d375250612b1e729e4ffe0f..34129e97e10b8757444b6fe600ebfe68
      isolation: {
        local: "Project directory",
 diff --git a/packages/app/src/i18n/resources/es.ts b/packages/app/src/i18n/resources/es.ts
-index b4cf26a6fbac2179d75bbe948e374aebf0b161b3..096f90de0a83ad25a1aa6c090be384b33808fdb5 100644
+index a496cc4427137df885f2f44531cdb66770c6824c..3d94c62bb2152a646c41e6274cc67c506634e738 100644
 --- a/packages/app/src/i18n/resources/es.ts
 +++ b/packages/app/src/i18n/resources/es.ts
-@@ -1490,6 +1490,7 @@ export const es: TranslationResources = {
+@@ -1562,6 +1562,7 @@ export const es: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1137,10 +1137,10 @@ index b4cf26a6fbac2179d75bbe948e374aebf0b161b3..096f90de0a83ad25a1aa6c090be384b3
      create: "Crear",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/fr.ts b/packages/app/src/i18n/resources/fr.ts
-index 90813e6ff4295c0a2d7cc7edcc853a808f4ebe5d..dfe9c9dc4a02d26f374c9564013faf092fad58f5 100644
+index ebaceb45ff91177a0a3d690ddf5d181e0744815f..3cf04769ea4375828f6e0d9efcc374d6e02d86b8 100644
 --- a/packages/app/src/i18n/resources/fr.ts
 +++ b/packages/app/src/i18n/resources/fr.ts
-@@ -1483,6 +1483,7 @@ export const fr: TranslationResources = {
+@@ -1555,6 +1555,7 @@ export const fr: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1149,10 +1149,10 @@ index 90813e6ff4295c0a2d7cc7edcc853a808f4ebe5d..dfe9c9dc4a02d26f374c9564013faf09
      create: "Créer",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/ja.ts b/packages/app/src/i18n/resources/ja.ts
-index 70e86c202253d8f47fc6b7ec9e98d86c1224d82a..7bde2de9c2f5045d0f8e52f76bc072067ed2124f 100644
+index 036df158497cd46d519229909da47927e4f29bd3..4225d1a04541c11921cc44668efb96b96fefa666 100644
 --- a/packages/app/src/i18n/resources/ja.ts
 +++ b/packages/app/src/i18n/resources/ja.ts
-@@ -1468,6 +1468,7 @@ export const ja: TranslationResources = {
+@@ -1540,6 +1540,7 @@ export const ja: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1161,10 +1161,10 @@ index 70e86c202253d8f47fc6b7ec9e98d86c1224d82a..7bde2de9c2f5045d0f8e52f76bc07206
      create: "作成",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/ko.ts b/packages/app/src/i18n/resources/ko.ts
-index 7244f935fe19b41043df736b5eaf8b4138fed842..e917fc44929c3361eda3d165fde0228cd5a3a410 100644
+index 206ba366d98c882dbcdf58f4e0d9a92ebca37e0c..bf72524d5873e06f07187ed90f89961f6ef20084 100644
 --- a/packages/app/src/i18n/resources/ko.ts
 +++ b/packages/app/src/i18n/resources/ko.ts
-@@ -1460,6 +1460,7 @@ export const ko: TranslationResources = {
+@@ -1532,6 +1532,7 @@ export const ko: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1173,10 +1173,10 @@ index 7244f935fe19b41043df736b5eaf8b4138fed842..e917fc44929c3361eda3d165fde0228c
      create: "생성",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/pt-BR.ts b/packages/app/src/i18n/resources/pt-BR.ts
-index 9a25988314500bf81bbc9719170d25c10d633279..ad8155f509bde6ec6d2f1d9496db51b34db3ca56 100644
+index c4a7c0eb1bc2fc63d3451ace01d41a4562c84151..10f8b5adc2b66fe63ce49f8adbddb59033c762f2 100644
 --- a/packages/app/src/i18n/resources/pt-BR.ts
 +++ b/packages/app/src/i18n/resources/pt-BR.ts
-@@ -1480,6 +1480,7 @@ export const ptBR: TranslationResources = {
+@@ -1552,6 +1552,7 @@ export const ptBR: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1185,10 +1185,10 @@ index 9a25988314500bf81bbc9719170d25c10d633279..ad8155f509bde6ec6d2f1d9496db51b3
      create: "Criar",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/ru.ts b/packages/app/src/i18n/resources/ru.ts
-index 94cd56825a35c5bf0a54970dc14a3b7cc70b7fca..2b065a8690d62afd3e23abaf47852dd612c0e3b0 100644
+index 80575a201c6af862616171cc45e3042eeba95a6a..961beb63948f36ac30d2b5ea14c293e2732a53b2 100644
 --- a/packages/app/src/i18n/resources/ru.ts
 +++ b/packages/app/src/i18n/resources/ru.ts
-@@ -1473,6 +1473,7 @@ export const ru: TranslationResources = {
+@@ -1545,6 +1545,7 @@ export const ru: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1197,10 +1197,10 @@ index 94cd56825a35c5bf0a54970dc14a3b7cc70b7fca..2b065a8690d62afd3e23abaf47852dd6
      create: "Создать",
      isolation: {
 diff --git a/packages/app/src/i18n/resources/zh-CN.ts b/packages/app/src/i18n/resources/zh-CN.ts
-index 4f925a6783bad0001821599d1edfc301a7f07cfc..f95a6016790cdd1951f88aa3417772d951e3fd0d 100644
+index adb7b82297158d31e6236defd573f58bdd517311..a58b117084957bb70330492f1d0da299cc6616c9 100644
 --- a/packages/app/src/i18n/resources/zh-CN.ts
 +++ b/packages/app/src/i18n/resources/zh-CN.ts
-@@ -1442,6 +1442,7 @@ export const zhCN: TranslationResources = {
+@@ -1514,6 +1514,7 @@ export const zhCN: TranslationResources = {
      },
    },
    newWorkspace: {
@@ -1209,21 +1209,22 @@ index 4f925a6783bad0001821599d1edfc301a7f07cfc..f95a6016790cdd1951f88aa3417772d9
      create: "创建",
      isolation: {
 diff --git a/packages/app/src/screens/new-workspace/form/index.tsx b/packages/app/src/screens/new-workspace/form/index.tsx
-index e0f82a9293638fe3857fa2402eb3cdc8f0e1b1dd..4ec7930b0f3461874edb60dcc828b63ef35bc89d 100644
+index 24e53b5c45c09187e33f947563e16196a1540584..fc36309279370df9be994f0ebbc0f4e5f42305b7 100644
 --- a/packages/app/src/screens/new-workspace/form/index.tsx
 +++ b/packages/app/src/screens/new-workspace/form/index.tsx
-@@ -13,7 +13,9 @@ import { StyleSheet } from "react-native-unistyles";
+@@ -12,8 +12,10 @@ import { useTranslation } from "react-i18next";
+ import { StyleSheet } from "react-native-unistyles";
  import type { CheckoutWorktree, TerminalProfile } from "@getpaseo/protocol/messages";
  import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
- import { HostStatusDot } from "@/components/host-status-dot";
 -import { HostPicker } from "@/components/hosts/host-picker";
 +import { HostPicker, type HostPickerOptionExtras } from "@/components/hosts/host-picker";
+ import { HostStatusIcon } from "@/hosts/host-status-icon";
 +import { useHostRuntimeConnectionStatuses } from "@/runtime/host-runtime";
 +import { useAddProjectFlowStore } from "@/stores/add-project-flow-store";
  import type { LaunchTarget } from "@/new-workspace-launch/target";
  import type { HostProjectListItem } from "@/projects/host-projects";
  import type { HostProfile } from "@/types/host-connection";
-@@ -428,6 +430,32 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
+@@ -429,6 +431,32 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
        ),
      [selectedProject, selectedProjectIconUri],
    );
@@ -1253,10 +1254,10 @@ index e0f82a9293638fe3857fa2402eb3cdc8f0e1b1dd..4ec7930b0f3461874edb60dcc828b63e
 +    },
 +    [connectionStatuses, onHostPickerOpenChange, openAddProject, selectedProject, t],
 +  );
-   const hostIcon = useMemo(
-     () => <HostStatusDot serverId={host.selectedServerId} />,
-     [host.selectedServerId],
-@@ -466,6 +494,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
+   const hostIcon = useCallback(
+     ({ backdrop }: FieldTriggerInteractionState) => (
+       <HostStatusIcon serverId={host.selectedServerId} size="sm" backdrop={backdrop} />
+@@ -469,6 +497,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement
        desktopPlacement="bottom-start"
        desktopMinWidth={320}
        hostOptionTestID={hostOptionTestID}

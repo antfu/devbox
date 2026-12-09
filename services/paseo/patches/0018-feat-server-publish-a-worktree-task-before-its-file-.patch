@@ -15,7 +15,7 @@ Fork-Change: F-25
  packages/server/src/server/creation/index.ts  | 36 ++++++++-
  .../creation/workspace-ready-preview.ts       | 19 +++++
  .../src/server/paseo-worktree-service.ts      | 35 ++++++++-
- packages/server/src/server/session.ts         | 34 +++++---
+ packages/server/src/server/session.ts         | 28 +++++--
  packages/server/src/server/worktree-core.ts   | 13 ++++
  .../server/src/server/worktree-session.ts     | 78 +++++++++++--------
  packages/server/src/utils/checkout-git.ts     |  5 ++
@@ -24,14 +24,14 @@ Fork-Change: F-25
  .../src/utils/worktree-file-checkout.test.ts  | 61 +++++++++++++++
  .../src/utils/worktree-file-checkout.ts       | 49 ++++++++++++
  packages/server/src/utils/worktree.ts         | 29 ++++++-
- 14 files changed, 366 insertions(+), 51 deletions(-)
+ 14 files changed, 363 insertions(+), 48 deletions(-)
  create mode 100644 packages/server/src/server/creation/workspace-ready-preview.ts
  create mode 100644 packages/server/src/utils/git-command-budget.ts
  create mode 100644 packages/server/src/utils/worktree-file-checkout.test.ts
  create mode 100644 packages/server/src/utils/worktree-file-checkout.ts
 
 diff --git a/packages/server/src/server/agent/create-agent/create.ts b/packages/server/src/server/agent/create-agent/create.ts
-index d7f6a49d1243c304867ced7d6d5afc8d7d735a5e..dbf284599ae7b72da7be706d72eb9c930bb9d72d 100644
+index c54106ce157fa5d87a1820cad965b6db56e07cb1..647dbba9ce76e9865f98e5cb5e5e086c775e11fa 100644
 --- a/packages/server/src/server/agent/create-agent/create.ts
 +++ b/packages/server/src/server/agent/create-agent/create.ts
 @@ -28,6 +28,7 @@ import {
@@ -42,7 +42,7 @@ index d7f6a49d1243c304867ced7d6d5afc8d7d735a5e..dbf284599ae7b72da7be706d72eb9c93
  
  /** How a workspace this creation makes inherits its creator's visibility. */
  interface McpWorkspaceIntent {
-@@ -180,6 +181,8 @@ export async function createAgentCommand(
+@@ -181,6 +182,8 @@ export async function createAgentCommand(
        ? await resolveSessionCreateAgent(dependencies, input)
        : await resolveMcpCreateAgent(dependencies, input);
  
@@ -186,7 +186,7 @@ index 0000000000000000000000000000000000000000..5b6806a7bda944a5e53a194bea9ec934
 +  preview.getStore()?.(workspace);
 +}
 diff --git a/packages/server/src/server/paseo-worktree-service.ts b/packages/server/src/server/paseo-worktree-service.ts
-index 9a40e3ffaa4a59f576fdd63c5c9d3c75672876ea..2d861a3a8509dc7f23acdb5969ac0332147e4b2e 100644
+index d2e229dcb41217740b52d628f82bf62635254571..7597744f81332ac15ce99f48a17ad32ad3028ad3 100644
 --- a/packages/server/src/server/paseo-worktree-service.ts
 +++ b/packages/server/src/server/paseo-worktree-service.ts
 @@ -31,6 +31,10 @@ import { resolveFirstAgentPromptTitle } from "./agent/create-agent-title.js";
@@ -209,7 +209,7 @@ index 9a40e3ffaa4a59f576fdd63c5c9d3c75672876ea..2d861a3a8509dc7f23acdb5969ac0332
  }
  
  export interface CreatePaseoWorktreeResult {
-@@ -84,7 +90,7 @@ async function createPaseoWorktreeWithPriority(
+@@ -81,7 +87,7 @@ async function createPaseoWorktreeWithPriority(
    deps: CreatePaseoWorktreeDeps,
  ): Promise<CreatePaseoWorktreeResult> {
    const workspaceCwdPlan = await planWorkspaceCwdForWorktree(input.cwd, deps.workspaceGitService);
@@ -218,7 +218,7 @@ index 9a40e3ffaa4a59f576fdd63c5c9d3c75672876ea..2d861a3a8509dc7f23acdb5969ac0332
    try {
      if (createdWorktree.created) {
        await deps.lifecycle?.wait("worktree.create.after", {
-@@ -130,13 +136,38 @@ async function createPaseoWorktreeWithPriority(
+@@ -128,13 +134,38 @@ async function createPaseoWorktreeWithPriority(
  
      deps.github.invalidate({ cwd: createdWorktree.worktree.worktreePath });
  
@@ -259,10 +259,10 @@ index 9a40e3ffaa4a59f576fdd63c5c9d3c75672876ea..2d861a3a8509dc7f23acdb5969ac0332
      if (!createdWorktree.created) {
        throw error;
 diff --git a/packages/server/src/server/session.ts b/packages/server/src/server/session.ts
-index 8f8dcd3cc9015006946e97add813e09d8403da8e..fcb64bcf446556841fb07548b77a0c5acf4c146c 100644
+index 0ddbba20909f797fb5b71d2556c521d919304ae3..88cddb41e993c85f1299ea20e02c3acc84fff5c6 100644
 --- a/packages/server/src/server/session.ts
 +++ b/packages/server/src/server/session.ts
-@@ -289,6 +289,7 @@ import {
+@@ -319,6 +319,7 @@ import {
    type CreatePaseoWorktreeInput,
    type CreatePaseoWorktreeResult,
  } from "./paseo-worktree-service.js";
@@ -270,17 +270,14 @@ index 8f8dcd3cc9015006946e97add813e09d8403da8e..fcb64bcf446556841fb07548b77a0c5a
  import { WorkspaceAutoName } from "./workspace-auto-name.js";
  import {
    createPaseoWorktreeWorkflow as createWorktreeWorkflow,
-@@ -6930,16 +6931,29 @@ export class Session {
-       resolveDefaultBranch?: (repoRoot: string) => Promise<string>;
-     },
+@@ -7156,13 +7157,26 @@ export class Session {
+   private async createPaseoWorktree(
+     input: CreatePaseoWorktreeInput,
    ): Promise<CreatePaseoWorktreeResult> {
 -    const result = await createPaseoWorktree(input, {
 -      lifecycle: this.pluginRuntime,
 -      worktreeManagers: this.pluginRuntime,
 -      github: this.github,
--      ...(options?.resolveDefaultBranch
--        ? { resolveDefaultBranch: options.resolveDefaultBranch }
--        : {}),
 -      workspaceGitService: this.workspaceGitService,
 -      workspaceProvisioning: this.workspaceProvisioning,
 -    });
@@ -300,9 +297,6 @@ index 8f8dcd3cc9015006946e97add813e09d8403da8e..fcb64bcf446556841fb07548b77a0c5a
 +        lifecycle: this.pluginRuntime,
 +        worktreeManagers: this.pluginRuntime,
 +        github: this.github,
-+        ...(options?.resolveDefaultBranch
-+          ? { resolveDefaultBranch: options.resolveDefaultBranch }
-+          : {}),
 +        workspaceGitService: this.workspaceGitService,
 +        workspaceProvisioning: this.workspaceProvisioning,
 +      },
@@ -311,10 +305,10 @@ index 8f8dcd3cc9015006946e97add813e09d8403da8e..fcb64bcf446556841fb07548b77a0c5a
        this.gitMutation.notifyGitMutation(input.cwd, "create-worktree"),
        this.gitMutation.notifyGitMutation(result.worktree.worktreePath, "create-worktree"),
 diff --git a/packages/server/src/server/worktree-core.ts b/packages/server/src/server/worktree-core.ts
-index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6cc6cd7f68 100644
+index 42879c0ee1ec0b624730751adcc9848ecfd5a0ef..7e12fee7040e834f5780c4c88e1a7bb32b22086a 100644
 --- a/packages/server/src/server/worktree-core.ts
 +++ b/packages/server/src/server/worktree-core.ts
-@@ -44,6 +44,8 @@ export interface CreateWorktreeCoreInput {
+@@ -55,6 +55,8 @@ export interface CreateWorktreeCoreInput {
    firstAgentContext?: FirstAgentContext;
    paseoHome?: string;
    worktreesRoot?: string;
@@ -323,7 +317,7 @@ index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6c
  }
  
  export interface CreateWorktreeCoreDeps {
-@@ -66,6 +68,8 @@ export interface CreateWorktreeCoreResult {
+@@ -73,6 +75,8 @@ export interface CreateWorktreeCoreResult {
    untrustedSource?: UntrustedWorkspaceSource;
    repoRoot: string;
    created: boolean;
@@ -332,7 +326,7 @@ index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6c
  }
  
  export async function createWorktreeCore(
-@@ -196,6 +200,7 @@ async function createWorktreeAtRepositoryRoot(
+@@ -176,6 +180,7 @@ async function createWorktreeAtRepositoryRoot(
        preparedBranchOff,
        paseoHome: input.paseoHome,
        worktreesRoot: input.worktreesRoot,
@@ -340,7 +334,7 @@ index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6c
      }));
    if (untrustedSource) {
      await setPaseoWorktreeUntrustedSource(createdWorktree.worktreePath, untrustedSource);
-@@ -206,9 +211,17 @@ async function createWorktreeAtRepositoryRoot(
+@@ -186,9 +191,17 @@ async function createWorktreeAtRepositoryRoot(
      untrustedSource,
      repoRoot,
      created: true,
@@ -355,14 +349,14 @@ index 2d544265a5b26c516def76134b725ba32c67a347..f7f5ddd97314e0c6a9893fa6f59c1f6c
 +  return managedWorktree === null && deferFileCheckout === true;
 +}
 +
- async function tryCreateWithWorktreeManager(options: {
-   repoRoot: string;
-   transformed: PluginWorktreeCreateRequest;
+ function toIntentInput(
+   input: CreateWorktreeCoreInput,
+   requestedWorktreeSlug: string | undefined,
 diff --git a/packages/server/src/server/worktree-session.ts b/packages/server/src/server/worktree-session.ts
-index 72b6323fbf73e280dde9ec6964074b17a70eea96..de88fc4ac5e02f9e8c7fbdb5bac47ee12cc93c6b 100644
+index a513675d6d9556096e0d81ba65869498cb165a4c..69b3680eec669510afd6b661202ab9edc48ee58d 100644
 --- a/packages/server/src/server/worktree-session.ts
 +++ b/packages/server/src/server/worktree-session.ts
-@@ -36,6 +36,7 @@ import type {
+@@ -35,6 +35,7 @@ import type {
  } from "./paseo-worktree-service.js";
  import type { ArchiveDependencies } from "./workspace-archive-service.js";
  import { toWorktreeWireError } from "./worktree-errors.js";
@@ -370,7 +364,7 @@ index 72b6323fbf73e280dde9ec6964074b17a70eea96..de88fc4ac5e02f9e8c7fbdb5bac47ee1
  import {
    archiveCommand,
    createPaseoWorktreeCommand,
-@@ -382,38 +383,51 @@ export async function createPaseoWorktreeWorkflow(
+@@ -366,38 +367,51 @@ export async function createPaseoWorktreeWorkflow(
    }
  
    setTimeout(() => {
@@ -455,10 +449,10 @@ index 72b6323fbf73e280dde9ec6964074b17a70eea96..de88fc4ac5e02f9e8c7fbdb5bac47ee1
  
    return createdWorktree;
 diff --git a/packages/server/src/utils/checkout-git.ts b/packages/server/src/utils/checkout-git.ts
-index c711e0207bb12c2472fffc856ff1807fa383cdd2..305b4d8761ae6cc396cb660087f8c1b11bf3f3c6 100644
+index 9047e854d38182ed1f00ebe7592072fee91ea882..a420b4e62bf4234ab1dad19962a7660897484a40 100644
 --- a/packages/server/src/utils/checkout-git.ts
 +++ b/packages/server/src/utils/checkout-git.ts
-@@ -60,6 +60,7 @@ import {
+@@ -68,6 +68,7 @@ import {
    rebindPaseoWorktreeChangeRequestHint,
    setPaseoWorktreeBaseRef,
  } from "./worktree-metadata.js";
@@ -466,7 +460,7 @@ index c711e0207bb12c2472fffc856ff1807fa383cdd2..305b4d8761ae6cc396cb660087f8c1b1
  const READ_ONLY_GIT_ENV = {
    GIT_OPTIONAL_LOCKS: "0",
    LC_ALL: "C",
-@@ -1471,6 +1472,9 @@ function resolveOperationBaseRef(input: {
+@@ -1473,6 +1474,9 @@ function updateBaseRef(resolution: BaseRefResolution, baseRef: string): string {
  // Untracked files count whatever `status.showUntrackedFiles` says: archive warns from this before
  // it removes a worktree, and a file nobody added yet is still work to lose.
  async function isWorkingTreeDirty(cwd: string, context?: CheckoutContext): Promise<boolean> {
@@ -476,7 +470,7 @@ index c711e0207bb12c2472fffc856ff1807fa383cdd2..305b4d8761ae6cc396cb660087f8c1b1
    const { stdout } = await getRunGitCommand(context)(
      ["status", "--porcelain", "--untracked-files=normal"],
      {
-@@ -3336,6 +3340,7 @@ export async function getCheckoutShortstat(
+@@ -3279,6 +3283,7 @@ export async function getCheckoutShortstat(
    context?: CheckoutContext,
    options?: CheckoutReadCacheOptions,
  ): Promise<CheckoutShortstat | null> {
@@ -513,7 +507,7 @@ index 0000000000000000000000000000000000000000..1051c368402e89f5fc383a5ce75ed5a1
 +  "core.fsync=",
 +] as const;
 diff --git a/packages/server/src/utils/run-git-command.ts b/packages/server/src/utils/run-git-command.ts
-index b6d54ce25d3e248a4ddde9080b3acc0f5e5bb552..d08e3191612c2594f1c65be4cb36308737ece384 100644
+index b59dae955c4a25a1902d259061e73d4e1623f802..97b045b9b46b4c1817bb61809ed3e6ff2d01924f 100644
 --- a/packages/server/src/utils/run-git-command.ts
 +++ b/packages/server/src/utils/run-git-command.ts
 @@ -16,6 +16,7 @@ import {
@@ -522,9 +516,9 @@ index b6d54ce25d3e248a4ddde9080b3acc0f5e5bb552..d08e3191612c2594f1c65be4cb363087
  } from "./git-repository-discovery.js";
 +import { GIT_COMMAND_TIMEOUT_MS } from "./git-command-budget.js";
  import { spawnProcess } from "./spawn.js";
+ import { terminateWithTreeKill, type ProcessTerminator } from "./tree-kill.js";
  import {
-   GitProcessScheduler,
-@@ -24,7 +25,7 @@ import {
+@@ -25,7 +26,7 @@ import {
    type GitProcessPolicy,
  } from "./git-process-scheduler.js";
  
@@ -656,7 +650,7 @@ index 0000000000000000000000000000000000000000..af960121606f16e39b40975b735ce4ac
 +  return Promise.resolve();
 +}
 diff --git a/packages/server/src/utils/worktree.ts b/packages/server/src/utils/worktree.ts
-index f29a5395c73d2741424b6f583f2a7f440bfdde27..1c515c40ac943008cf984433b0855f3930443ea5 100644
+index 7677aabea616c8d4867a52b10f5e6c301b62a6bc..a67326a9819b3a51ed6f6f9103031455a176a06c 100644
 --- a/packages/server/src/utils/worktree.ts
 +++ b/packages/server/src/utils/worktree.ts
 @@ -37,6 +37,10 @@ import {
@@ -668,9 +662,9 @@ index f29a5395c73d2741424b6f583f2a7f440bfdde27..1c515c40ac943008cf984433b0855f39
 +  GIT_WORKTREE_CHECKOUT_TIMEOUT_MS,
 +} from "./git-command-budget.js";
  import { runGitCommand, type RunGitCommand } from "./run-git-command.js";
- import { getCurrentBranch, resolveRepositoryDefaultBranch } from "./checkout-git.js";
- import { spawnProcess } from "./spawn.js";
-@@ -314,6 +318,11 @@ export interface CreateWorktreeOptions {
+ import { getCurrentBranch } from "./checkout-git.js";
+ import {
+@@ -320,6 +324,11 @@ export interface CreateWorktreeOptions {
    paseoHome?: string;
    worktreesRoot?: string;
    worktreePath?: string;
@@ -682,7 +676,7 @@ index f29a5395c73d2741424b6f583f2a7f440bfdde27..1c515c40ac943008cf984433b0855f39
  }
  
  export class BranchAlreadyCheckedOutError extends Error {
-@@ -1893,6 +1902,7 @@ async function createWorktreeAtRepositoryRoot({
+@@ -1946,6 +1955,7 @@ async function createWorktreeAtRepositoryRoot({
    paseoHome,
    worktreesRoot,
    worktreePath: explicitWorktreePath,
@@ -690,7 +684,7 @@ index f29a5395c73d2741424b6f583f2a7f440bfdde27..1c515c40ac943008cf984433b0855f39
  }: CreateWorktreeOptions): Promise<
    Omit<CreatedWorktree, "branchName"> & { branchName: string | null }
  > {
-@@ -1920,10 +1930,21 @@ async function createWorktreeAtRepositoryRoot({
+@@ -1973,10 +1983,21 @@ async function createWorktreeAtRepositoryRoot({
      await mkdir(dirname(worktreePath), { recursive: true });
  
      // Primitive owner for `git worktree add`; callers route through createWorktreeCore.

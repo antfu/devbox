@@ -15,25 +15,25 @@ Fork-Change: F-5
  packages/app/src/app/_layout.tsx              |  2 -
  .../worktree-setup-callout-policy.test.ts     | 58 --------------
  .../worktree-setup-callout-policy.ts          | 80 -------------------
- .../worktree-setup-callout-source.tsx         | 72 -----------------
- 4 files changed, 212 deletions(-)
+ .../worktree-setup-callout-source.tsx         | 73 -----------------
+ 4 files changed, 213 deletions(-)
  delete mode 100644 packages/app/src/components/worktree-setup-callout-policy.test.ts
  delete mode 100644 packages/app/src/components/worktree-setup-callout-policy.ts
  delete mode 100644 packages/app/src/components/worktree-setup-callout-source.tsx
 
 diff --git a/packages/app/src/app/_layout.tsx b/packages/app/src/app/_layout.tsx
-index cc9dbc58cdc508b0dcc05e0b880c0e18aba92925..d8b72f087befcb0449a78afe5f4eb19ab1b31348 100644
+index e751b126ce51eeb42beb2bf5f7e8228d910c0d63..1cdd5627d50ad8051cf5891089f3869a16cde4b8 100644
 --- a/packages/app/src/app/_layout.tsx
 +++ b/packages/app/src/app/_layout.tsx
-@@ -42,7 +42,6 @@ import { CommandCenterProvider } from "@/command-center/provider";
- import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
- import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
+@@ -47,7 +47,6 @@ import { PluginCommandCenterActions } from "@/plugins/command-center/registratio
+ import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
+ import { pluginRegistry } from "@/plugins/registry";
  import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 -import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
  import { DownloadToast } from "@/components/download-toast";
  import { QuittingOverlay } from "@/components/quitting-overlay";
  import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
-@@ -556,7 +555,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
+@@ -545,7 +544,6 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
          <RosettaCalloutSource />
          <UpdateCalloutSource />
          <LegacyAgentSkillsMigration />
@@ -193,16 +193,16 @@ index dd5814eef8ee252a3c5c8aa56b916fffc22e8bf4..00000000000000000000000000000000
 -}
 diff --git a/packages/app/src/components/worktree-setup-callout-source.tsx b/packages/app/src/components/worktree-setup-callout-source.tsx
 deleted file mode 100644
-index b7ec157e204197d8ed946db39bce5b2ecc4fc265..0000000000000000000000000000000000000000
+index fd7ea03eafa4a06d301ce4d0adf07388af1dc09c..0000000000000000000000000000000000000000
 --- a/packages/app/src/components/worktree-setup-callout-source.tsx
 +++ /dev/null
-@@ -1,72 +0,0 @@
+@@ -1,73 +0,0 @@
 -import { useQuery } from "@tanstack/react-query";
 -import { useRouter } from "expo-router";
 -import { useEffect, useMemo } from "react";
 -import { useSidebarCallouts } from "@/contexts/sidebar-callout-context";
 -import { useStableEvent } from "@/hooks/use-stable-event";
--import { useHostRuntimeClient } from "@/runtime/host-runtime";
+-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 -import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 -import { useWorkspaceFields } from "@/stores/session-store-hooks";
 -import {
@@ -220,6 +220,7 @@ index b7ec157e204197d8ed946db39bce5b2ecc4fc265..00000000000000000000000000000000
 -  );
 -  const activeProject = selectedWorkspaceProject;
 -  const client = useHostRuntimeClient(activeProject?.serverId ?? "");
+-  const isConnected = useHostRuntimeIsConnected(activeProject?.serverId ?? "");
 -  const callouts = useSidebarCallouts();
 -  const router = useRouter();
 -  const openProjectSettings = useStableEvent(() => {
@@ -237,7 +238,7 @@ index b7ec157e204197d8ed946db39bce5b2ecc4fc265..00000000000000000000000000000000
 -      }
 -      return client.readProjectConfig(activeProject.repoRoot);
 -    },
--    enabled: Boolean(client && activeProject),
+-    enabled: Boolean(client && isConnected && activeProject),
 -    retry: false,
 -  });
 -
